@@ -18,7 +18,7 @@ import { FastingTracker, WorkoutRoutines } from "./components/WellnessTools";
 import { DISCOVER_RECIPES } from "../lib/recipeDiscovery";
 import { EMPTY_NUTRITION, readNutrition, goalsForDay, netCarbEstimate, validDay, type Goal, type NutritionPreferences } from "../lib/premiumNutrition";
 import { Brand, Pill, Ring, MetricBar, Empty, SectionHeader, ActionButton, n } from "./components/ui";
-import { isHealthBridgeAvailable, requestAppleHealthAccess, fetchAppleHealthSteps } from "../lib/healthBridge";
+import { isHealthBridgeAvailable, requestAppleHealthAccess, fetchRecentAppleHealthSteps, disconnectAppleHealth, mergeAppleHealthSteps } from "../lib/healthBridge";
 import { STARTER_FOODS, NUTRIENTS, nutrientKeys, foodUnits, amountsFor, scaledNutrients, sumNutrients, type Nutrients, type CatalogFood } from "../lib/foods";
 
 type Screen = "home" | "food" | "train" | "activity" | "coach" | "progress" | "settings";
@@ -148,6 +148,11 @@ export default function ForgeFit() {
   const [stepsInput, setStepsInput] = useState("");
   const [healthAvailable, setHealthAvailable] = useState(false);
   const [healthBusy, setHealthBusy] = useState(false);
+  const [healthSession, setHealthSession] = useState(false);
+  const healthOperation = useRef(0);
+  const healthInFlight = useRef(false);
+  const latestHealthData = useRef(data);
+  useLayoutEffect(()=>{latestHealthData.current=data;},[data]);
   const [healthNotice, setHealthNotice] = useState("");
   const [toast, setToast] = useState("");
   const today = dateKey();
@@ -349,47 +354,58 @@ export default function ForgeFit() {
     addWater(amount);
   };
   const deleteWater = (id: string) => setData(d => ({ ...d, water: d.water.filter(w => w.id !== id) }));
-  // The native iOS container handles HealthKit. Safari/PWA never has this bridge.
-  // Keep one step total per date so estimates and trends cannot double-count data sources.
-  const syncAppleHealth = async (requestPermission: boolean) => {
-    if (!isHealthBridgeAvailable()) { setHealthNotice('Apple Health requires the ForgeFit native iPhone app. Safari cannot access HealthKit.'); return; }
-    if (healthBusy) return;
+  // Native only, user-triggered, and one total per date. No background polls.
+  const syncAppleHealth = async (connect: boolean) => {
+    if (!isHealthBridgeAvailable() || healthInFlight.current || (!connect && !healthSession)) return;
+    const operation=++healthOperation.current;
+    healthInFlight.current=true;
     setHealthBusy(true);
-    setHealthNotice('');
+    setHealthNotice("");
     try {
-      if (requestPermission) {
+      if (connect) {
         await requestAppleHealthAccess();
-        // HealthKit deliberately does not reveal whether read access was granted.
+        if (operation!==healthOperation.current) return;
+        // This confirms only the wrapper's opt-in, never Apple's read grant.
+        setHealthSession(true);
       }
-      const dates = Array.from({ length: 7 }, (_, i) => {
-        const day = new Date(); day.setHours(12, 0, 0, 0); day.setDate(day.getDate() - i);
-        return dateKey(day);
-      });
-      const imported: Record<string, number> = {};
-      for (const day of dates) {
-        const steps = await fetchAppleHealthSteps(day);
-        if (steps > 0) imported[day] = steps;
+      const dates=Array.from({length:7},(_,i)=>{const day=new Date();day.setHours(12,0,0,0);day.setDate(day.getDate()-i);return dateKey(day);});
+      const imported=await fetchRecentAppleHealthSteps(dates);
+      if (operation!==healthOperation.current) return;
+      const snapshot=latestHealthData.current;
+      const result=mergeAppleHealthSteps(snapshot.steps,snapshot.stepSources,imported);
+      if (result.updated>0) {
+        const lastSync=new Date().toISOString();
+        setData(d=>{const {steps,stepSources}=mergeAppleHealthSteps(d.steps,d.stepSources,imported);return {...d,steps,stepSources,healthSync:{enabled:true,lastSync}};});
+        if (result.stepSources[dates[0]]==="healthkit"&&Object.hasOwn(imported,dates[0])) setStepsInput(String(result.steps[dates[0]]));
       }
-      const count = Object.keys(imported).length;
-      // A zero result can mean permission denied, no data, or genuinely zero steps.
-      // Never overwrite an existing step count with that ambiguous zero.
-      setData(d => ({
-        ...d,
-        steps: { ...d.steps, ...imported },
-        stepSources: { ...d.stepSources, ...Object.fromEntries(Object.keys(imported).map(day => [day, 'healthkit' as const])) },
-        healthSync: { enabled: true, lastSync: count > 0 ? new Date().toISOString() : d.healthSync.lastSync }
-      }));
-      if (imported[dateKey()] !== undefined) setStepsInput(String(imported[dateKey()]));
-      setHealthNotice(count > 0
-        ? `Synced ${count} days from Apple Health. Daily totals replace previous entries, never add to them.`
-        : 'Apple Health returned no step data. Check access in iPhone Health settings, or try again after walking. Existing steps were kept.');
-    } catch (error) {
-      setHealthNotice(error instanceof Error ? error.message : 'Could not read Apple Health right now.');
-    } finally { setHealthBusy(false); }
+      const days=(count:number)=>`${count} ${count===1?"day":"days"}`;
+      setHealthNotice(result.updated || result.kept
+        ? `Imported ${days(result.updated)} from Apple Health.${result.kept ? ` Kept ${days(result.kept)} of manual or CSV entries.`:""}`
+        : "No steps were available to import. Apple doesn’t tell ForgeFit whether read access was denied. Check Health permissions or try after recording some steps. Existing entries weren’t changed.");
+    } catch (err) {
+      if(operation===healthOperation.current) {
+        if(err instanceof Error && /connect.*session/i.test(err.message)) setHealthSession(false);
+        setHealthNotice(err instanceof Error ? err.message : "Apple Health steps couldn’t be imported.");
+      }
+    } finally {
+      if(operation===healthOperation.current) {healthInFlight.current=false;setHealthBusy(false);}
+    }
   };
-  const disconnectHealth = () => {
-    setData(d => ({ ...d, healthSync: { enabled: false } }));
-    setHealthNotice('ForgeFit stopped syncing on this device. To revoke system-level access, use iPhone Settings → Privacy & Security → Health. Previously imported totals remain until you edit or delete them.');
+  const disconnectHealth = async () => {
+    const operation=++healthOperation.current;
+    healthInFlight.current=true;
+    setHealthBusy(true);
+    setHealthSession(false);
+    setData(d=>({...d,healthSync:{...d.healthSync,enabled:false}}));
+    const message="Apple Health disconnected for this session. Existing steps are kept. To revoke permission, use the Health app’s access settings.";
+    try {
+      await disconnectAppleHealth();
+      if(operation===healthOperation.current)setHealthNotice(message);
+    } catch {
+      if(operation===healthOperation.current)setHealthNotice("ForgeFit stopped requesting steps. Close and reopen the iPhone app to end the native session.");
+    } finally {
+      if(operation===healthOperation.current){healthInFlight.current=false;setHealthBusy(false);}
+    }
   };
   const setTodaySteps = (e: FormEvent) => {
     e.preventDefault();
@@ -501,12 +517,14 @@ export default function ForgeFit() {
   const clearData = () => {
     if (!window.confirm("Delete all ForgeFit data, goals, routines, and fasting history on this browser? This cannot be undone.")) return;
     window.localStorage.removeItem("forgefit:fasting:v1"); window.localStorage.removeItem("forgefit:routines:v1");
+    if (healthAvailable) void disconnectHealth();
     setData(INITIAL_STORE); setActivityInput(DEFAULT_ACTIVITY_PREFS); setStepsInput(""); setToast("Local data cleared");
   };
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - (6 - i));
     const key = dateKey(d);
-    return { key, label: d.toLocaleDateString("en-US", { weekday: "short" }), value: sumFoods(data.foods.filter(f => f.date === key)).calories };
+    const foods = data.foods.filter(f => f.date === key);
+    return { key, label: d.toLocaleDateString("en-US", { weekday: "short" }), value: sumFoods(foods).calories, hasFood:foods.length>0 };
   });
   const maxGraph = Math.max(todayGoals.calories, ...days.map(d => d.value), 1);
   const microStats=nutrientKeys.map(key=>({key,...NUTRIENTS[key],value:diaryFoods.reduce((sum,f)=>sum+((f.nutrients?.[key]??0)*f.servings),0),covered:diaryFoods.filter(f=>f.nutrients?.[key]!=null).length}));
@@ -550,22 +568,23 @@ export default function ForgeFit() {
           {screen !== "home" && <button type="button" className="back-link" onClick={goBack}><ChevronLeft size={19} aria-hidden="true"/> Back</button>}
 
           {screen === "home" && <>
-            <section className="welcome"><div><h1>Today’s <span>dashboard</span></h1><p>Nutrition, training, and activity at a glance.</p></div><div className="date-pill"><CalendarDays size={17} /> {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</div></section>
-            <section className="dashboard-grid">
-              <div className="panel nutrition-panel">
-                <div className="panel-heading"><div><span className="panel-overline">TODAY'S NUTRITION</span><h2>Calorie overview</h2></div><span className="icon-square teal-bg"><Flame size={19}/></span></div>
-                <div className="calorie-area">
+            <section className="welcome ff-today-heading"><div>
+              <time dateTime={today}>{new Date().toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})}</time>
+              <h1>Today at a glance</h1>
+            </div></section>
+            <section className="dashboard-grid ff-glance-grid">
+              <div className="panel nutrition-panel ff-glance">
+                <div className="ff-glance-heading"><h2>Calorie balance</h2><Pill>kcal</Pill></div>
+                <div className="ff-balance-row">
                   <Ring value={netCalories} total={todayGoals.calories} title={n(Math.abs(Math.round(remaining)))} subtitle={remaining < 0 ? "kcal over goal" : "kcal left today"}/>
-                  <div className="calorie-stats">
-                    <span className="muted-label">Eaten today</span><strong>{n(totals.calories)} <small>kcal</small></strong>
-                    <div className="hairline" />
-                    <span className="muted-label">Daily goal</span><strong>{n(todayGoals.calories)} <small>kcal</small></strong>
-                    {creditedWorkoutCalories > 0 && <><div className="hairline" /><span className="muted-label">Workout credit</span><strong>−{n(creditedWorkoutCalories)} <small>kcal</small></strong></>}
-                    {creditedStepCalories > 0 && <><div className="hairline" /><span className="muted-label">Walking credit</span><strong>−{n(creditedStepCalories)} <small>kcal</small></strong></>}
-                  </div>
+                  <dl className="ff-glance-totals">
+                    <div><dt>Eaten today</dt><dd>{n(totals.calories)} <small>kcal</small></dd></div>
+                    <div><dt>Daily goal</dt><dd>{n(todayGoals.calories)} <small>kcal</small></dd></div>
+                    {(creditedWorkoutCalories+creditedStepCalories)>0&&<div><dt>Activity credit</dt><dd>−{n(creditedWorkoutCalories+creditedStepCalories)} <small>kcal</small></dd></div>}
+                  </dl>
                 </div>
-                <p className="calorie-explainer">{todaySteps > 0 && !canEstimateSteps ? "Add your weight in Activity to estimate walking calories." : (creditedStepCalories || creditedWorkoutCalories) ? `Net: ${n(netCalories)} kcal after activity credits.` : "Activity credits are optional in Settings."}</p>
-                <div className="metrics-grid"><MetricBar label="Protein" current={totals.protein} goal={todayGoals.protein} color="var(--teal)"/><MetricBar label="Carbs" current={totals.carbs} goal={todayGoals.carbs} color="var(--orange)"/><MetricBar label="Fat" current={totals.fat} goal={todayGoals.fat} color="var(--lavender)"/></div>
+                {(creditedWorkoutCalories+creditedStepCalories)>0&&<p className="ff-glance-note">Net: {n(netCalories)} kcal after activity credit.</p>}
+                <div className="metrics-grid"><MetricBar label="Protein" current={totals.protein} goal={todayGoals.protein} color="var(--teal)"/><MetricBar label="Carbs" current={totals.carbs} goal={todayGoals.carbs} color="var(--teal)"/><MetricBar label="Fat" current={totals.fat} goal={todayGoals.fat} color="var(--lavender)"/></div>
                 {data.nutritionPrefs.dashboard!=="macros"&&<div className="notice"><Info size={17}/><span>{(data.nutritionPrefs.dashboard==="heart"?["fiber","sodium"]:["fiber","sugar"]).map(key=>{const nutrient=key as keyof Nutrients;const logged=todayFoods.filter(f=>f.nutrients?.[nutrient]!=null);const total=logged.reduce((sum,f)=>sum+(f.nutrients?.[nutrient]??0)*f.servings,0);return `${NUTRIENTS[nutrient].label}: ${logged.length?`${n(total,1)} ${NUTRIENTS[nutrient].unit} (${logged.length}/${todayFoods.length} foods)`:"not available"}`;}).join(" · ")}</span></div>}
               </div>
               <div className="panel quick-panel"><div className="panel-heading"><div><span className="panel-overline">KEEP IT MOVING</span><h2>Quick actions</h2></div><span className="icon-square orange-bg"><Target size={19}/></span></div>
@@ -576,14 +595,17 @@ export default function ForgeFit() {
                 <button className="action-tile" onClick={() => go("progress")}><span className="action-icon violet-bg"><TrendingUp size={21}/></span><span><strong>Check progress</strong><small>See how far you've come</small></span><ChevronRight className="tile-chevron" size={19}/></button>
               </div>
             </section>
-            <section className="mini-grid">
+            <section className="ff-activity-summary" aria-labelledby="today-activity-title">
+              <div className="ff-activity-title"><h2 id="today-activity-title">Today’s activity</h2><button className="ff-heading-link" type="button" onClick={()=>go("activity")}>Activity <ChevronRight size={16}/></button></div>
+              <div className="mini-grid">
               <div className="stat-panel"><div className="stat-icon teal-bg"><UtensilsCrossed size={20}/></div><div><span>Meals logged today</span><strong>{todayFoods.length}</strong></div><ArrowUpRight size={17} className="soft-arrow"/></div>
               <div className="stat-panel"><div className="stat-icon orange-bg"><Dumbbell size={20}/></div><div><span>Exercises logged today</span><strong>{todayWorkouts.length}</strong></div><ArrowUpRight size={17} className="soft-arrow"/></div>
               <div className="stat-panel"><div className="stat-icon teal-bg"><Droplets size={20}/></div><div><span>Water today</span><strong>{n(todayWaterOz, 1)} <small>oz</small></strong></div><ArrowUpRight size={17} className="soft-arrow"/></div>
               <div className="stat-panel"><div className="stat-icon orange-bg"><Footprints size={20}/></div><div><span>Steps today</span><strong>{n(todaySteps)}</strong></div><ArrowUpRight size={17} className="soft-arrow"/></div>
               <div className="stat-panel"><div className="stat-icon violet-bg"><Scale size={20}/></div><div><span>Latest body weight</span><strong>{latestWeight ? `${n(latestWeight.weight, 1)} lb` : "—"}</strong></div><ArrowUpRight size={17} className="soft-arrow"/></div>
+              </div>
             </section>
-            <div className="notice"><Info size={17}/><span>Prototype mode: your entries stay in this browser only. Steps can be entered manually or imported from CSV; Apple Health does not sync yet.</span></div>
+            <div className="notice"><Info size={17}/><span>Entries stay on this device. Apple Health step import requires the signed iPhone app.</span></div>
           </>}
 
           {screen === "food" && <>
@@ -666,12 +688,13 @@ export default function ForgeFit() {
                 <div className="step-burn"><div className="step-burn-icon"><Flame size={20}/></div><div><span>Estimated extra walking burn</span><strong>{canEstimateSteps ? `~${n(stepCalories)} kcal` : "Add body weight to estimate"}</strong><small>{data.activityPrefs.creditStepCalories ? "Applied to your net calorie balance" : "Not applied to your calorie balance"}</small></div></div>
                                  <div className="ff-health-connections" aria-label="Phone health connections">
                    <div className="ff-between"><strong><HeartPulse size={18}/> Phone health connections</strong><Pill kind={healthAvailable ? 'teal' : 'orange'}>{healthAvailable ? 'Native bridge available' : 'Native app required'}</Pill></div>
-                   <div className="ff-health-provider"><div><strong><Smartphone size={16}/> Apple Health · iPhone</strong><p className="tiny-muted">Read daily step totals only, with your permission. No health data is sent to a ForgeFit server. Your calorie balance recalculates from the updated step total.</p></div>
+                   <div className="ff-health-provider"><div><strong><Smartphone size={16}/> Apple Health · iPhone</strong><p className="tiny-muted">Import up to seven days of step totals on demand. Manual and CSV entries won’t be replaced. Step totals stay on this device.</p></div>
                      {healthAvailable ? <div className="ff-health-actions">
-                       <button className="button button-primary" type="button" disabled={healthBusy} onClick={()=>{void syncAppleHealth(true);}}><Heart size={16}/>{healthBusy?'Syncing…':data.healthSync.enabled?'Request access again':'Connect Apple Health'}</button>
-                       {data.healthSync.enabled && <button className="button button-outline" type="button" disabled={healthBusy} onClick={()=>{void syncAppleHealth(false);}}><RefreshCw size={16}/> Sync last 7 days</button>}
-                       {data.healthSync.enabled && <button className="button button-outline" type="button" disabled={healthBusy} onClick={disconnectHealth}>Stop syncing</button>}
-                     </div> : <p className="tiny-muted ff-health-explainer">You're using ForgeFit in a web browser or Home Screen web app. Apple only allows HealthKit inside a native iOS app. The native integration is included in the source, but it must be built and installed on an iPhone using Xcode before this control can connect.</p>}
+                       {healthSession
+                         ? <button className="button button-primary" type="button" disabled={healthBusy} onClick={()=>{void syncAppleHealth(false);}}><RefreshCw size={16}/>{healthBusy?"Working…":"Import recent steps"}</button>
+                         : <button className="button button-primary" type="button" disabled={healthBusy} onClick={()=>{void syncAppleHealth(true);}}><Heart size={16}/>{healthBusy?"Working…":"Connect Apple Health"}</button>}
+                       {healthSession && <button className="button button-outline" type="button" onClick={()=>{void disconnectHealth();}}>Disconnect</button>}
+                     </div> : <p className="tiny-muted ff-health-explainer">Direct import isn’t available in Safari or a Home Screen web app. Open the signed ForgeFit iPhone app, or use manual entry or CSV below.</p>}
                    </div>
                    <div className="ff-health-provider"><strong><Smartphone size={16}/> Health Connect · Android</strong><p className="tiny-muted">Android Health Connect access will require a separate native Android integration. It is not active in this web release.</p></div>
                    {data.healthSync.lastSync && <p className="tiny-muted">Last successful Apple Health import: {new Date(data.healthSync.lastSync).toLocaleString()}.</p>}
@@ -717,8 +740,9 @@ export default function ForgeFit() {
             <section className="panel ff-block"><SectionHeader title="Trend analytics" description="Compare logged nutrition and activity over different periods." action={<div className="ff-tabs">{([7,30,90] as const).map(days=><button key={days} type="button" className={progressRange===days?'ff-selected':''} onClick={()=>setProgressRange(days)}>{days}d</button>)}</div>}/><div className="ff-analytics"><div><small>Days with food logged</small><strong>{trackedDays.length} / {progressRange}</strong></div><div><small>Avg intake / logged day</small><strong>{trackedDays.length?`${n(avgOf('calories'))} kcal`:'—'}</strong></div><div><small>Avg protein / logged day</small><strong>{trackedDays.length?`${n(avgOf('protein'))} g`:'—'}</strong></div><div><small>Avg steps / reported day</small><strong>{trackedStepDays.length?n(stepAverage):'—'}</strong></div><div><small>Weight change / interval</small><strong>{weightDelta==null?'2 weigh-ins needed':`${weightDelta>=0?'+':''}${n(weightDelta,1)} lb`}</strong></div></div><div className="ff-trend-chart" role="img" aria-label={`Food calorie history across ${progressRange} days; bars are averages of recorded days only`}>{trendBuckets.map((b,i)=><div className="ff-trend-col" key={i}><div className="ff-trend-bar-wrap"><div className="ff-trend-bar" style={{height:b.logged?`${Math.max(3,b.value/trendMax*100)}%`:'0%',opacity:b.logged?1:.2}} title={b.logged?`${b.label}: ${n(b.value)} kcal average across ${b.logged} logged day(s)`:`${b.label}: no logs`}/></div><small>{b.label}</small></div>)}</div><p className="tiny-muted">Averages exclude unlogged days. For 30/90 days, bars group roughly one week. Unlogged meals can make calorie averages incomplete; weight change is not a smoothed trend.</p></section>
             <section className="mini-grid progress-mini"><div className="stat-panel"><div className="stat-icon teal-bg"><Flame size={20}/></div><div><span>Total food entries</span><strong>{data.foods.length}</strong></div></div><div className="stat-panel"><div className="stat-icon orange-bg"><Dumbbell size={20}/></div><div><span>Exercises tracked</span><strong>{data.workouts.length}</strong></div></div><div className="stat-panel"><div className="stat-icon violet-bg"><Scale size={20}/></div><div><span>Latest weight</span><strong>{latestWeight ? `${n(latestWeight.weight, 1)} lb` : "—"}</strong></div></div></section>
             <section className="panel activity-history"><SectionHeader title="Activity over the last 7 days" description="Daily steps and water you've entered."/><div className="activity-history-grid"><div><div className="activity-history-head"><strong>Steps</strong><span>Goal {n(data.activityPrefs.stepGoal)} / day</span></div><div className="activity-bars">{activityDays.map(d => <div key={d.key} className="activity-bar-day"><span className="activity-bar" title={`${d.label}: ${n(d.steps)} steps`} style={{height: `${Math.max(2, d.steps / maxSteps * 100)}%`, opacity: d.steps ? 1 : .17 }}/><small>{d.label}</small></div>)}</div></div><div><div className="activity-history-head"><strong>Water</strong><span>Goal {n(data.activityPrefs.waterOz)} oz / day</span></div><div className="activity-bars">{activityDays.map(d => <div key={d.key} className="activity-bar-day"><span className="activity-bar teal-bar" title={`${d.label}: ${n(d.water, 1)} fl oz`} style={{height: `${Math.max(2, d.water / Math.max(data.activityPrefs.waterOz, ...activityDays.map(x => x.water), 1) * 100)}%`, opacity: d.water ? 1 : .17 }}/><small>{d.label}</small></div>)}</div></div></div><p className="tiny-muted">Unlogged days are blank, not necessarily zero activity.</p></section>
-            <section className="two-col-layout"><div className="panel chart-panel"><SectionHeader title="Daily calorie intake" description="Intake logged over the past week."/><div className="chart-wrap"><div className="chart-grid"><div className="goal-line" style={{ bottom: `${todayGoals.calories / maxGraph * 100}%` }}><span>Today’s goal</span></div>{days.map((day) => <div className="chart-column" key={day.key}><div className="bar-box"><span className="chart-bar" title={`${day.label}: ${n(day.value)} kcal`} style={{ height: day.value ? `${Math.max(3, day.value / maxGraph * 100)}%` : "3px", opacity: day.value ? 1 : .22 }}/></div><span className="chart-label">{day.label}</span></div>)}</div></div><div className="chart-legend"><span><i className="legend-dot"/> Logged calories</span><span><i className="legend-line"/> Daily goal ({n(todayGoals.calories)})</span></div><p className="tiny-muted">A zero-height bar means no logged calories, not necessarily zero consumed.</p></div>
+            <section className="two-col-layout"><div className="panel chart-panel"><SectionHeader title="Daily calorie intake" description="Intake logged over the past week."/><div className="chart-wrap" aria-hidden="true"><div className="chart-grid"><div className="goal-line" style={{ bottom: `${todayGoals.calories / maxGraph * 100}%` }}><span>Today’s goal</span></div>{days.map((day) => <div className="chart-column" key={day.key}><div className="bar-box"><span className={day.hasFood?"chart-bar":"chart-bar ff-chart-missing"} title={day.hasFood ? `${day.label}: ${n(day.value)} kcal` : `${day.label}: not logged`} style={{ height: day.value ? `${Math.max(3, day.value / maxGraph * 100)}%` : "3px", opacity: day.hasFood ? 1 : .7 }}/></div><span className="chart-label">{day.label}</span></div>)}</div></div><div className="chart-legend"><span><i className="legend-dot"/> Logged calories</span><span><i className="legend-line"/> Daily goal ({n(todayGoals.calories)})</span></div><p className="tiny-muted">A dashed mark means nothing was logged. It does not mean zero calories.</p></div>
             <div className="panel"><SectionHeader title="Body weight" description="Track your trend in pounds."/><form className="weight-form" onSubmit={addWeight}><label className="field"><span>Today's weight (lb)</span><input required type="number" min="1" max="2000" step="0.1" placeholder="e.g. 175.5" value={weightInput} onChange={e => setWeightInput(e.target.value)}/></label><button type="submit" className="button button-primary"><Plus size={17}/> Save</button></form>{data.weights.length ? <div className="weight-history">{[...data.weights].sort((a,b) => b.loggedAt - a.loggedAt).slice(0, 8).map((item, i) => <div key={item.id} className="weight-row"><span><Scale size={15}/> {item.date === today ? "Today" : item.date}</span><strong>{n(item.weight, 1)} lb</strong>{i === 0 && <Pill kind="teal">Latest</Pill>}</div>)}</div> : <Empty icon={Scale} heading="No weigh-ins yet" text="Save your first weight to begin tracking."/>}</div></section>
+            <details className="ff-history-summary panel"><summary>Calorie chart values</summary><ul>{days.map(day=><li key={day.key}>{day.label}: {day.hasFood?`${n(day.value)} kcal`:"Not logged"}</li>)}</ul></details>
             <PremiumReports today={today} data={data} calorieGoalForDate={date=>goalsForDay(date,data.goals,data.nutritionPrefs).calories}/>
           </>}
 

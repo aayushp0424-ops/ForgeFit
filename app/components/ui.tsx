@@ -16,21 +16,23 @@ export function Pill({ children, kind = "muted" }: { children: ReactNode; kind?:
 export function Ring({ value, total, title, subtitle, size = "large" }: { value: number; total: number; title: string; subtitle: string; size?: "large" | "small" }) {
   const pct = total > 0 ? Math.min(100, Math.max(0, (value / total) * 100)) : 0;
   return <div className={"ring ring-" + size} role="img" aria-label={title + " " + subtitle} style={{ background: "conic-gradient(var(--teal) " + pct + "%, var(--line) " + pct + "%)" }}>
-    <div className="ring-inner"><strong>{title}</strong><span>{subtitle}</span></div>
+    <div className="ring-inner" data-long-value={title.length > 6 ? "" : undefined}><strong>{title}</strong><span>{subtitle}</span></div>
   </div>;
 }
 
+const currentOrZero = (v:number) => Number.isFinite(v) ? v : 0;
+
 export function ProgressTrack({ value, total, color = "var(--teal)", label, className = "" }: { value: number; total: number; color?: string; label: string; className?: string }) {
   const safeTotal = Number.isFinite(total) && total > 0 ? total : 1;
-  const safeValue = Number.isFinite(value) ? Math.min(safeTotal, Math.max(0, value)) : 0;
-  return <div className={"ff-progress " + className} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuenow={safeValue} aria-valuemax={safeTotal}>
+  const safeValue = total > 0 && Number.isFinite(value) ? Math.min(safeTotal, Math.max(0, value)) : 0;
+  return <div className={"ff-progress " + className} role="progressbar" aria-label={label} aria-valuetext={total > 0 ? `${n(currentOrZero(value), 1)} of ${n(total, 1)}` : "No target set"} aria-valuemin={0} aria-valuenow={safeValue} aria-valuemax={safeTotal}>
     <span style={{ width: (safeValue / safeTotal * 100) + "%", background: color }} />
   </div>;
 }
 
 export function MetricBar({ label, current, goal, color }: { label: string; current: number; goal: number; color: string }) {
   return <div className="metric-bar">
-    <div className="metric-top"><span>{label}</span><strong>{n(current)} <em>/ {n(goal)}g</em></strong></div>
+    <div className="metric-top"><span>{label}</span><strong>{n(current,1)} <em>{goal > 0 ? `/ ${n(goal,1)} g` : "g · no target"}</em></strong></div>
     <ProgressTrack value={current} total={goal} color={color} label={label + " goal progress"} className="track" />
   </div>;
 }

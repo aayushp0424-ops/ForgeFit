@@ -1,0 +1,33 @@
+name: ForgeFit
+options:
+  deploymentTarget:
+    iOS: '16.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    MARKETING_VERSION: '0.4.0'
+    CURRENT_PROJECT_VERSION: '1'
+targets:
+  ForgeFit:
+    type: application
+    platform: iOS
+    sources:
+      - ForgeFitNativeApp.swift
+      - HealthKitStepsReader.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.forgefit.app
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: '1'
+    entitlements:
+      path: ForgeFit.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: ForgeFit
+        UILaunchScreen: {}
+        NSHealthShareUsageDescription: ForgeFit reads recent daily steps to show your activity. It does not read other health data or write to Apple Health.
+        WKAppBoundDomains:
+          - forgefit-8tc9.vercel.app

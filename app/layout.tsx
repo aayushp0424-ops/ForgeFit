@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./design-tokens.css";
 import "./globals.css";
 import "./ui-foundations.css";
+import "./mobile-design.css";
 
 export const metadata: Metadata = {
   title: "ForgeFit | Fuel your progress",
