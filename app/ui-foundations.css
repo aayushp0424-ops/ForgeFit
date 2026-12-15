@@ -2,7 +2,7 @@
 .ff-surface-card { border-radius: var(--ff-radius-card); }
 .ff-progress {
   display:block; width:100%; height:7px; overflow:hidden; border-radius:var(--ff-radius-pill);
-  background:#31444C;
+  background:#344161;
 }
 .ff-progress > span {
   display:block; height:100%; border-radius:var(--ff-radius-pill);
@@ -24,7 +24,7 @@
   box-shadow:0 -16px 50px rgba(0,0,0,.3);
   animation:ff-sheet-in var(--ff-motion-sheet) var(--ff-ease);
 }
-.ff-sheet-handle {width:44px;height:5px;border-radius:var(--ff-radius-pill);background:#657C85;margin:0 auto 18px}
+.ff-sheet-handle {width:44px;height:5px;border-radius:var(--ff-radius-pill);background:#6C7B93;margin:0 auto 18px}
 .ff-sheet-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:var(--ff-space-5)}
 .ff-sheet-heading h2{font-size:var(--ff-font-heading);font-weight:600}
 .ff-sheet-close{display:grid;place-items:center;width:var(--ff-hit-target);height:var(--ff-hit-target);border:1px solid var(--line);border-radius:var(--ff-radius-control);background:var(--panel-hover);color:var(--text)}
@@ -104,3 +104,6 @@
   .nutrition-panel .calorie-area { padding-block:16px; }
   .nutrition-panel .calorie-stats { flex:1;min-width:0; }
 }
+.ff-food-time { display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:12px;color:var(--muted); }
+.ff-food-time input { min-height:32px;max-width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:2px 5px;color-scheme:dark; }
+.custom-form .field-row { align-items:end; }

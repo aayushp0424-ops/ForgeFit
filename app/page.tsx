@@ -10,6 +10,13 @@ import {
 } from "lucide-react";
 import BarcodeScanner from "./components/BarcodeScanner";
 import { BottomSheet } from "./components/BottomSheet";
+import { NutritionGoalEditor, NutritionDisplaySettings } from "./components/NutritionGoalEditor";
+import { FastMacroLog } from "./components/FastMacroLog";
+import { VoiceFoodSearch } from "./components/VoiceFoodSearch";
+import { PremiumReports } from "./components/PremiumReports";
+import { FastingTracker, WorkoutRoutines } from "./components/WellnessTools";
+import { DISCOVER_RECIPES } from "../lib/recipeDiscovery";
+import { EMPTY_NUTRITION, readNutrition, goalsForDay, netCarbEstimate, validDay, type Goal, type NutritionPreferences } from "../lib/premiumNutrition";
 import { Brand, Pill, Ring, MetricBar, Empty, SectionHeader, ActionButton, n } from "./components/ui";
 import { isHealthBridgeAvailable, requestAppleHealthAccess, fetchAppleHealthSteps } from "../lib/healthBridge";
 import { STARTER_FOODS, NUTRIENTS, nutrientKeys, foodUnits, amountsFor, scaledNutrients, sumNutrients, type Nutrients, type CatalogFood } from "../lib/foods";
@@ -17,19 +24,19 @@ import { STARTER_FOODS, NUTRIENTS, nutrientKeys, foodUnits, amountsFor, scaledNu
 type Screen = "home" | "food" | "train" | "activity" | "coach" | "progress" | "settings";
 type Meal = "Breakfast" | "Lunch" | "Dinner" | "Snacks";
 type FoodItem = { id: string; name: string; detail: string; calories: number; protein: number; carbs: number; fat: number; nutrients?: Nutrients };
-type FoodLog = FoodItem & { logId: string; meal: Meal; date: string; servings: number; loggedAt: number; portionLabel?: string; source?: string };
-type WorkoutLog = { id: string; exercise: string; sets: number; reps: number; weight: number; date: string; loggedAt: number };
+type FoodLog = FoodItem & { logId: string; meal: Meal; date: string; servings: number; loggedAt: number; portionLabel?: string; source?: string; eatenAt?: string };
+type WorkoutLog = { id: string; exercise: string; sets: number; reps: number; weight: number; date: string; loggedAt: number; cardioCalories?: number };
 type WeightLog = { id: string; weight: number; date: string; loggedAt: number };
-type Goals = { calories: number; protein: number; carbs: number; fat: number };
+type Goals = Goal;
 type WaterLog = { id: string; date: string; amountOz: number; loggedAt: number };
-type ActivityPrefs = { waterOz: number; stepGoal: number; bodyWeightLb: number; creditStepCalories: boolean };
+type ActivityPrefs = { waterOz: number; stepGoal: number; bodyWeightLb: number; creditStepCalories: boolean; creditWorkoutCalories: boolean };
 type RecipeIngredient = FoodItem & { grams: number };
 type SavedRecipe = { id: string; name: string; yieldServings: number; ingredients: RecipeIngredient[]; createdAt: number };
-type Store = { foods: FoodLog[]; workouts: WorkoutLog[]; weights: WeightLog[]; water: WaterLog[]; steps: Record<string, number>; stepSources: Record<string, "manual" | "csv" | "healthkit">; goals: Goals; activityPrefs: ActivityPrefs; healthSync: { enabled: boolean; lastSync?: string }; favoriteIds: string[]; favoriteSnapshots: FoodLog[]; recipes: SavedRecipe[] };
+type Store = { foods: FoodLog[]; workouts: WorkoutLog[]; weights: WeightLog[]; water: WaterLog[]; steps: Record<string, number>; stepSources: Record<string, "manual" | "csv" | "healthkit">; goals: Goals; nutritionPrefs: NutritionPreferences; activityPrefs: ActivityPrefs; healthSync: { enabled: boolean; lastSync?: string }; favoriteIds: string[]; favoriteSnapshots: FoodLog[]; recipes: SavedRecipe[] };
 
 const DEFAULT_GOALS: Goals = { calories: 2300, protein: 160, carbs: 250, fat: 75 };
-const DEFAULT_ACTIVITY_PREFS: ActivityPrefs = { waterOz: 80, stepGoal: 8000, bodyWeightLb: 0, creditStepCalories: true };
-const INITIAL_STORE: Store = { foods: [], workouts: [], weights: [], water: [], steps: {}, stepSources: {}, goals: DEFAULT_GOALS, activityPrefs: DEFAULT_ACTIVITY_PREFS, healthSync: { enabled: false }, favoriteIds: [], favoriteSnapshots: [], recipes: [] };
+const DEFAULT_ACTIVITY_PREFS: ActivityPrefs = { waterOz: 80, stepGoal: 8000, bodyWeightLb: 0, creditStepCalories: true, creditWorkoutCalories:false };
+const INITIAL_STORE: Store = { foods: [], workouts: [], weights: [], water: [], steps: {}, stepSources: {}, goals: DEFAULT_GOALS, nutritionPrefs:EMPTY_NUTRITION, activityPrefs: DEFAULT_ACTIVITY_PREFS, healthSync: { enabled: false }, favoriteIds: [], favoriteSnapshots: [], recipes: [] };
 const MEALS: Meal[] = ["Breakfast", "Lunch", "Dinner", "Snacks"];
 
 const NAV: { id: Screen; label: string; icon: LucideIcon }[] = [
@@ -84,6 +91,7 @@ function loadStore(): Store {
       favoriteSnapshots: Array.isArray(obj.favoriteSnapshots) ? obj.favoriteSnapshots.filter((f): f is FoodLog => !!f && typeof f.name==='string' && typeof f.id==='string') : [],
       recipes: Array.isArray(obj.recipes) ? obj.recipes.filter((r): r is SavedRecipe => Boolean(r && typeof r.name === "string" && Array.isArray(r.ingredients) && r.yieldServings > 0)) : [],
       goals: { ...DEFAULT_GOALS, ...obj.goals },
+      nutritionPrefs: readNutrition(obj.nutritionPrefs),
       activityPrefs: { ...DEFAULT_ACTIVITY_PREFS, ...obj.activityPrefs },
       healthSync: { enabled: obj.healthSync?.enabled === true, lastSync: typeof obj.healthSync?.lastSync === "string" ? obj.healthSync.lastSync : undefined },
     };
@@ -111,6 +119,7 @@ export default function ForgeFit() {
   const closePortionPicker = useCallback(() => setSelectedFood(null), []);
   const [foodQuantity,setFoodQuantity] = useState('1');
   const [foodUnit,setFoodUnit] = useState('serving');
+  const [portionExtraDates,setPortionExtraDates] = useState<string[]>([]);
   const [coachQuestion,setCoachQuestion] = useState('What should I make for dinner that fits my macros?');
   const [coachIngredients,setCoachIngredients] = useState('');
   const [coachMeal,setCoachMeal] = useState<Meal>('Dinner');
@@ -132,7 +141,8 @@ export default function ForgeFit() {
   const [custom, setCustom] = useState({ name: "", calories: "", protein: "", carbs: "", fat: "", fiber: "", sugar: "", sodium: "" });
   const [workout, setWorkout] = useState({ exercise: "", sets: "3", reps: "10", weight: "0" });
   const [weightInput, setWeightInput] = useState("");
-  const [goalsInput, setGoalsInput] = useState(DEFAULT_GOALS);
+  const [fastMacroOpen, setFastMacroOpen] = useState(false);
+  const closeFastMacro = useCallback(()=>setFastMacroOpen(false),[]);
   const [activityInput, setActivityInput] = useState(DEFAULT_ACTIVITY_PREFS);
   const [waterInput, setWaterInput] = useState("16.9");
   const [stepsInput, setStepsInput] = useState("");
@@ -145,7 +155,6 @@ export default function ForgeFit() {
   useEffect(() => {
     const saved = loadStore();
     setData(saved);
-    setGoalsInput(saved.goals);
     setActivityInput(saved.activityPrefs);
     setHealthAvailable(isHealthBridgeAvailable());
     const resolveHash = () => {
@@ -195,8 +204,19 @@ export default function ForgeFit() {
   const canEstimateSteps = estimateWeightLb > 0;
   const stepCalories = walkingActiveCalories(todaySteps, estimateWeightLb);
   const creditedStepCalories = data.activityPrefs.creditStepCalories ? stepCalories : 0;
-  const netCalories = totals.calories - creditedStepCalories;
-  const remaining = data.goals.calories - netCalories;
+  const creditedWorkoutCalories = data.activityPrefs.creditWorkoutCalories ? todayWorkouts.reduce((sum, entry)=>sum+finite(entry.cardioCalories??0),0) : 0;
+  const todayGoals = goalsForDay(today,data.goals,data.nutritionPrefs);
+  const netCalories = totals.calories - creditedStepCalories - creditedWorkoutCalories;
+  const remaining = todayGoals.calories - netCalories;
+  const dayNetCarbs = netCarbEstimate(diaryFoods);
+  const saveNutrition = (goals:Goal,nutritionPrefs:NutritionPreferences) => setData(d=>({...d,goals,nutritionPrefs}));
+  const quickAddMacros = ({name,dates,time,...macros}:Goal & {name:string;dates:string[];time?:string}) => {
+    const loggedAt=Date.now();
+    const items:FoodLog[]=dates.map(date=>({ ...macros,id:uid(),logId:uid(),name,detail:"Manually entered macros",meal,date,loggedAt,servings:1,eatenAt:time }));
+    setData(d=>({...d,foods:[...d.foods,...items]}));
+    closeFastMacro();
+    setToast(dates.length===1?"Food entry added":`Food entry added to ${dates.length} dates`);
+  };
   const filteredFoods = searchHasRun ? catalogResults : STARTER_FOODS.filter(f => `${f.name} ${f.brand || ''}`.toLowerCase().includes(search.toLowerCase()));
   const selectedUnits = selectedFood ? foodUnits(selectedFood):[];
   const selectedGramFactor = selectedUnits.find(u=>u.id===foodUnit)?.grams || 1;
@@ -226,6 +246,7 @@ export default function ForgeFit() {
   const selectCatalogFood = (food:CatalogFood, destination:'diary'|'recipe'='diary') => {
     setPortionDestination(destination);
     setSelectedFood(food);
+    setPortionExtraDates([]);
     setFoodUnit(food.servingGrams ? 'serving':'g');
     setFoodQuantity(food.servingGrams ? '1':'100');
   };
@@ -239,18 +260,23 @@ export default function ForgeFit() {
       setRecipeDraft(d=>[...d,{id:selectedFood.id,name:selectedFood.name,detail:label,grams:foodGrams,...macros}]);
       setToast(`${selectedFood.name} added to recipe`);
     } else {
-      setData(d=>({...d,foods:[...d.foods,{id:selectedFood.id,name:selectedFood.name,detail:label,...macros,
-        meal,date:diaryDate,servings:1,logId:uid(),loggedAt:Date.now(),portionLabel:label,source:selectedFood.source}]}));
-      setToast(`${selectedFood.name} added to ${meal} on ${diaryDate}`);
+      const dates=[...new Set([diaryDate,...portionExtraDates])];
+      if(!dates.every(validDay)){setToast('Choose valid diary dates before saving.');return;}
+      const loggedAt=Date.now();
+      const portions=dates.map(date=>({id:selectedFood.id,name:selectedFood.name,detail:label,...macros,
+        meal,date,servings:1,logId:uid(),loggedAt,portionLabel:label,source:selectedFood.source}));
+      setData(d=>({...d,foods:[...d.foods,...portions]}));
+      setToast(dates.length>1?`${selectedFood.name} added to ${dates.length} dates`:`${selectedFood.name} added to ${meal} on ${diaryDate}`);
     }
     setSelectedFood(null);
   };
-  const searchCatalog = async (e?:FormEvent) => {
+  const searchCatalog = async (e?:FormEvent, explicitQuery?:string) => {
     e?.preventDefault();
-    if(search.trim().length < 2) {setSearchHasRun(false);setCatalogResults(STARTER_FOODS);setCatalogNotice('Type at least 2 characters to search live sources.');return;}
+    const query=explicitQuery ?? search;
+    if(query.trim().length < 2) {setSearchHasRun(false);setCatalogResults(STARTER_FOODS);setCatalogNotice('Type at least 2 characters to search live sources.');return;}
     setSearchHasRun(true);setFoodLoading(true);setCatalogNotice('Searching food databases…');
     try {
-      const response=await fetch(`/api/foods?q=${encodeURIComponent(search.trim())}`);
+      const response=await fetch(`/api/foods?q=${encodeURIComponent(query.trim())}`);
       const payload=await response.json() as {foods?:CatalogFood[];notices?:string[];error?:string};
       if(!response.ok) throw new Error(payload.error || 'Food search failed');
       setCatalogResults(payload.foods||[]);
@@ -277,7 +303,7 @@ export default function ForgeFit() {
     try {
       const response=await fetch('/api/meal-coach',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({question:coachQuestion,ingredients:coachIngredients,avoid:coachAvoid,dietary:coachDiet,meal:coachMeal,
-      remainingCalories:Math.max(0,remaining),remainingProtein:Math.max(0,data.goals.protein-totals.protein)})});
+      remainingCalories:Math.max(0,remaining),remainingProtein:Math.max(0,todayGoals.protein-totals.protein)})});
       const result=await response.json() as {answer?:string;mode?:'ai'|'smart';notice?:string;error?:string};
       if(!response.ok || !result.answer)throw new Error(result.error || 'Coach unavailable');
       setCoachAnswer(result.answer);setCoachMode(result.mode || 'smart');setCoachNotice(result.notice||'');
@@ -400,17 +426,11 @@ export default function ForgeFit() {
       stepGoal: Math.min(100000, Math.max(1, Math.round(finite(Number(activityInput.stepGoal), 8000)))),
       bodyWeightLb: activityInput.bodyWeightLb === 0 ? 0 : Math.min(1500, Math.max(1, finite(Number(activityInput.bodyWeightLb)))),
       creditStepCalories: Boolean(activityInput.creditStepCalories),
+      creditWorkoutCalories: Boolean(activityInput.creditWorkoutCalories),
     };
     setData(d => ({ ...d, activityPrefs: clean }));
     setActivityInput(clean);
     setToast("Activity settings saved");
-  };
-  const saveGoals = (e: FormEvent) => {
-    e.preventDefault();
-    const clean = Object.fromEntries(Object.entries(goalsInput).map(([key, value]) => [key, Math.max(1, Math.round(finite(Number(value), 1)))])) as Goals;
-    setData(d => ({ ...d, goals: clean }));
-    setGoalsInput(clean);
-    setToast("Daily goals updated");
   };
   // Store snapshots for one-tap re-logging; do not re-scale nutritional values.
   const quickFoods = useMemo(() => {
@@ -436,7 +456,7 @@ export default function ForgeFit() {
     const previous=dateKey(date);
     const copied=data.foods.filter(f=>f.date===previous && f.meal===meal);
     if(!copied.length){setToast(`No ${meal.toLowerCase()} entries on ${previous}`);return;}
-    setData(d=>({...d,foods:[...d.foods,...copied.map(f=>({...f,logId:uid(),date:diaryDate,loggedAt:Date.now()}))]}));
+    setData(d=>({...d,foods:[...d.foods,...copied.map(f=>({...f,logId:uid(),date:diaryDate,loggedAt:Date.now(),eatenAt:undefined}))]}));
     setToast(`${copied.length} foods copied from ${previous}`);
   };
   const recipeNutrition=(ingredients:RecipeIngredient[])=>{
@@ -479,15 +499,16 @@ export default function ForgeFit() {
   const removeFood = (logId: string) => setData(d => ({ ...d, foods: d.foods.filter(f => f.logId !== logId) }));
   const removeWorkout = (id: string) => setData(d => ({ ...d, workouts: d.workouts.filter(w => w.id !== id) }));
   const clearData = () => {
-    if (!window.confirm("Delete all ForgeFit data (food, workouts, weight, water and steps) on this browser? This cannot be undone.")) return;
-    setData(INITIAL_STORE); setGoalsInput(DEFAULT_GOALS); setActivityInput(DEFAULT_ACTIVITY_PREFS); setStepsInput(""); setToast("Local data cleared");
+    if (!window.confirm("Delete all ForgeFit data, goals, routines, and fasting history on this browser? This cannot be undone.")) return;
+    window.localStorage.removeItem("forgefit:fasting:v1"); window.localStorage.removeItem("forgefit:routines:v1");
+    setData(INITIAL_STORE); setActivityInput(DEFAULT_ACTIVITY_PREFS); setStepsInput(""); setToast("Local data cleared");
   };
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - (6 - i));
     const key = dateKey(d);
     return { key, label: d.toLocaleDateString("en-US", { weekday: "short" }), value: sumFoods(data.foods.filter(f => f.date === key)).calories };
   });
-  const maxGraph = Math.max(data.goals.calories, ...days.map(d => d.value), 1);
+  const maxGraph = Math.max(todayGoals.calories, ...days.map(d => d.value), 1);
   const microStats=nutrientKeys.map(key=>({key,...NUTRIENTS[key],value:diaryFoods.reduce((sum,f)=>sum+((f.nutrients?.[key]??0)*f.servings),0),covered:diaryFoods.filter(f=>f.nutrients?.[key]!=null).length}));
   const trendDays=Array.from({length:progressRange},(_,i)=>{
     const date=new Date();date.setHours(12,0,0,0);date.setDate(date.getDate()-(progressRange-1-i));
@@ -505,7 +526,7 @@ export default function ForgeFit() {
     const logged=batch.filter(d=>d.logged);
     return {label:batch[0].label,value:logged.length?logged.reduce((a,d)=>a+d.calories,0)/logged.length:0,logged:logged.length};
   });
-  const trendMax=Math.max(data.goals.calories,...trendBuckets.map(x=>x.value),1);
+  const trendMax=Math.max(todayGoals.calories,...trendBuckets.map(x=>x.value),1);
   const activityDays = days.map(d => ({
     ...d,
     steps: finite(Number(data.steps[d.key] ?? 0)),
@@ -534,16 +555,18 @@ export default function ForgeFit() {
               <div className="panel nutrition-panel">
                 <div className="panel-heading"><div><span className="panel-overline">TODAY'S NUTRITION</span><h2>Calorie overview</h2></div><span className="icon-square teal-bg"><Flame size={19}/></span></div>
                 <div className="calorie-area">
-                  <Ring value={netCalories} total={data.goals.calories} title={n(Math.abs(Math.round(remaining)))} subtitle={remaining < 0 ? "kcal over goal" : "kcal left today"}/>
+                  <Ring value={netCalories} total={todayGoals.calories} title={n(Math.abs(Math.round(remaining)))} subtitle={remaining < 0 ? "kcal over goal" : "kcal left today"}/>
                   <div className="calorie-stats">
                     <span className="muted-label">Eaten today</span><strong>{n(totals.calories)} <small>kcal</small></strong>
                     <div className="hairline" />
-                    <span className="muted-label">Daily goal</span><strong>{n(data.goals.calories)} <small>kcal</small></strong>
+                    <span className="muted-label">Daily goal</span><strong>{n(todayGoals.calories)} <small>kcal</small></strong>
+                    {creditedWorkoutCalories > 0 && <><div className="hairline" /><span className="muted-label">Workout credit</span><strong>−{n(creditedWorkoutCalories)} <small>kcal</small></strong></>}
                     {creditedStepCalories > 0 && <><div className="hairline" /><span className="muted-label">Walking credit</span><strong>−{n(creditedStepCalories)} <small>kcal</small></strong></>}
                   </div>
                 </div>
-                <p className="calorie-explainer">{todaySteps > 0 && !canEstimateSteps ? "Add your weight in Activity to estimate walking calories." : creditedStepCalories > 0 ? `Net: ${n(netCalories)} kcal after estimated walking credit.` : "Walking credit is optional in Settings."}</p>
-                <div className="metrics-grid"><MetricBar label="Protein" current={totals.protein} goal={data.goals.protein} color="var(--teal)"/><MetricBar label="Carbs" current={totals.carbs} goal={data.goals.carbs} color="var(--orange)"/><MetricBar label="Fat" current={totals.fat} goal={data.goals.fat} color="var(--lavender)"/></div>
+                <p className="calorie-explainer">{todaySteps > 0 && !canEstimateSteps ? "Add your weight in Activity to estimate walking calories." : (creditedStepCalories || creditedWorkoutCalories) ? `Net: ${n(netCalories)} kcal after activity credits.` : "Activity credits are optional in Settings."}</p>
+                <div className="metrics-grid"><MetricBar label="Protein" current={totals.protein} goal={todayGoals.protein} color="var(--teal)"/><MetricBar label="Carbs" current={totals.carbs} goal={todayGoals.carbs} color="var(--orange)"/><MetricBar label="Fat" current={totals.fat} goal={todayGoals.fat} color="var(--lavender)"/></div>
+                {data.nutritionPrefs.dashboard!=="macros"&&<div className="notice"><Info size={17}/><span>{(data.nutritionPrefs.dashboard==="heart"?["fiber","sodium"]:["fiber","sugar"]).map(key=>{const nutrient=key as keyof Nutrients;const logged=todayFoods.filter(f=>f.nutrients?.[nutrient]!=null);const total=logged.reduce((sum,f)=>sum+(f.nutrients?.[nutrient]??0)*f.servings,0);return `${NUTRIENTS[nutrient].label}: ${logged.length?`${n(total,1)} ${NUTRIENTS[nutrient].unit} (${logged.length}/${todayFoods.length} foods)`:"not available"}`;}).join(" · ")}</span></div>}
               </div>
               <div className="panel quick-panel"><div className="panel-heading"><div><span className="panel-overline">KEEP IT MOVING</span><h2>Quick actions</h2></div><span className="icon-square orange-bg"><Target size={19}/></span></div>
                 <button className="action-tile" onClick={() => go("food")}><span className="action-icon teal-bg"><UtensilsCrossed size={21}/></span><span><strong>Log a meal</strong><small>Track what fuels you</small></span><ChevronRight className="tile-chevron" size={19}/></button>
@@ -567,14 +590,28 @@ export default function ForgeFit() {
             <section className="page-heading"><div><div className="eyebrow">FUEL THE WORK</div><h1>Food <span>diary.</span></h1><p>Search real foods, scan barcodes, and log accurate portions.</p></div><Pill kind="teal">{n(diaryTotals.calories)} kcal logged</Pill></section>
             <section className="two-col-layout">
               <div className="panel diary-panel"><SectionHeader title="Your food diary" action={<button type="button" className="button button-primary ff-find-food" onClick={() => foodSearchRef.current?.focus()}><Plus size={17}/> Find food</button>}/>
-              <div className="field-row"><label className="field"><span>Add to meal</span><select value={meal} onChange={e=>setMeal(e.target.value as Meal)}>{MEALS.map(m=><option key={m}>{m}</option>)}</select></label><label className="field"><span>Diary date</span><input type="date" value={diaryDate} max={today} onChange={e=>setDiaryDate(e.target.value || today)}/></label></div>
+              <div className="field-row"><label className="field"><span>Add to meal</span><select value={meal} onChange={e=>setMeal(e.target.value as Meal)}>{MEALS.map(m=><option key={m}>{m}</option>)}</select></label><label className="field"><span>Diary date</span><input type="date" value={diaryDate} onChange={e=>setDiaryDate(e.target.value || today)}/></label></div>
               <div className="diary-summary"><strong>{n(diaryTotals.calories)} <small>kcal</small></strong><span>{n(diaryTotals.protein)}g protein · {n(diaryTotals.carbs)}g carbs · {n(diaryTotals.fat)}g fat</span></div>
-              {MEALS.map(m=>{const logs=diaryFoods.filter(f=>f.meal===m);const amount=sumFoods(logs).calories;return <div className="meal-group" key={m}><div className="meal-heading"><strong>{m}</strong><span>{n(amount)} kcal</span></div>{logs.length ? logs.map(f=><div className="logged-food" key={f.logId}><span className="log-initial">{f.name.charAt(0).toUpperCase()}</span><div><strong>{f.name}</strong><small>{f.portionLabel || `${n(f.servings,2)} serving(s)`} · {n(f.calories*f.servings)} kcal</small></div><button aria-label={`${data.favoriteIds.includes(f.id)?'Unfavorite':'Favorite'} ${f.name}`} title="Toggle favorite" className="ff-heart" onClick={()=>toggleFavorite(f.id)}><Heart size={16} fill={data.favoriteIds.includes(f.id)?'currentColor':'none'}/></button><button aria-label={`Remove ${f.name}`} className="delete-button" onClick={()=>removeFood(f.logId)}><Trash2 size={17}/></button></div>) : <div className="meal-empty">Nothing logged yet</div>}</div>})}
+              {data.nutritionPrefs.netCarbs&&<p className="tiny-muted">Estimated net carbs: {diaryFoods.length>dayNetCarbs.missingFiber?`${n(dayNetCarbs.grams,1)} g`:"not available"}. {dayNetCarbs.missingFiber>0?`Excludes ${dayNetCarbs.missingFiber} entries without verified total carbs and fiber. `:""}{dayNetCarbs.missingAlcohol>0?"Some sugar-alcohol values are unavailable.":""}</p>}
+              <div className="food-tool-row"><button type="button" className="button button-outline" onClick={()=>setFastMacroOpen(true)}><Plus size={17}/> Quick add macros</button></div>
+              {MEALS.map(m=>{
+                const logs=diaryFoods.filter(f=>f.meal===m), totals=sumFoods(logs), target=data.nutritionPrefs.meals[m];
+                return <div className="meal-group" key={m}>
+                  <div className="meal-heading"><strong>{m}</strong><span>{n(totals.calories)}{target?` / ${n(target)}`:""} kcal</span></div>
+                  {!!logs.length&&<p className="tiny-muted">{n(totals.protein,1)} g protein · {n(totals.carbs,1)} g carbs · {n(totals.fat,1)} g fat</p>}
+                  {logs.length ? logs.map(f=><div className="logged-food" key={f.logId}>
+                    <span className="log-initial">{f.name.charAt(0)}</span><div className="food-info"><strong>{f.name}</strong><small>{f.portionLabel||f.detail} · {n(f.calories*f.servings)} kcal</small>
+                    <label className="ff-food-time"><span>Time eaten</span><input aria-label={'Time eaten for '+f.name} type="time" value={f.eatenAt??''} onChange={e=>{const time=e.target.value;setData(d=>({...d,foods:d.foods.map(row=>row.logId===f.logId?{...row,eatenAt:time||undefined}:row)}));}}/></label>
+                    </div><button className="ff-heart" type="button" onClick={()=>toggleFavorite(f.id)} aria-label={`Favorite ${f.name}`} aria-pressed={data.favoriteIds.includes(f.id)}><Heart size={16} fill={data.favoriteIds.includes(f.id)?'currentColor':'none'}/></button><button type="button" className="circle-button" aria-label={'Remove '+f.name} onClick={()=>removeFood(f.logId)}><Trash2 size={16}/></button>
+                  </div>) : <p className="tiny-muted">Nothing logged yet.</p>}
+                </div>;
+              })}
             </div>
               <div className="panel">
               <SectionHeader title="Search the food databases" description="Packaged food from Open Food Facts and USDA. Manual lookup to respect API rate limits." action={<Pill>Live + fallback</Pill>}/>
               <form onSubmit={searchCatalog} className="search-line"><div className="input-with-icon"><Search size={19}/><input value={search} onChange={e=>{setSearch(e.target.value);setSearchHasRun(false)}} placeholder="Search branded foods, eggs, rice…" aria-label="Search food databases" ref={foodSearchRef}/></div><button className="button button-primary" disabled={foodLoading} type="submit"><Search size={16}/>{foodLoading?'Searching…':'Search'}</button></form>
               <div className="food-tool-row"><button type="button" className="button button-outline" onClick={()=>setScannerOpen(true)}><Camera size={17}/> Scan barcode</button><button type="button" className="button button-outline" onClick={()=>{setCatalogResults(STARTER_FOODS);setSearchHasRun(false);setCatalogNotice('Showing local starter foods.');setSearch('')}}>Sample foods</button></div>
+              <VoiceFoodSearch onSearch={query=>{setSearch(query);void searchCatalog(undefined,query);}}/>
               <p className="tiny-muted food-notice" role="status">{catalogNotice}</p>
               <div className="ff-quick" aria-label="Fast food logging">
                 <div className="ff-between"><strong>Quick log</strong><div className="ff-tabs"><button type="button" className={quickList==='recent'?'ff-selected':''} onClick={()=>setQuickList('recent')}>Recent</button><button type="button" className={quickList==='favorites'?'ff-selected':''} onClick={()=>setQuickList('favorites')}>Favorites</button></div></div>
@@ -598,7 +635,15 @@ export default function ForgeFit() {
           {screen === "train" && <>
             <section className="page-heading"><div><div className="eyebrow">SHOW UP STRONGER</div><h1>Train with <span>purpose.</span></h1><p>Track sets, reps, and weight as you go.</p></div><Pill kind="orange">{todayWorkouts.length} exercises today</Pill></section>
             <div className="two-col-layout"><section className="panel"><SectionHeader title="Log an exercise" description="Record one exercise at a time."/><form onSubmit={addWorkout} className="workout-form"><label className="field"><span>Exercise name</span><input required value={workout.exercise} onChange={e => setWorkout(w => ({ ...w, exercise: e.target.value }))} placeholder="e.g. Bench press" maxLength={80}/></label><div className="triple-fields"><label className="field"><span>Sets</span><input required type="number" min="1" max="100" step="1" value={workout.sets} onChange={e => setWorkout(w => ({ ...w, sets: e.target.value }))}/></label><label className="field"><span>Reps</span><input required type="number" min="1" max="1000" step="1" value={workout.reps} onChange={e => setWorkout(w => ({ ...w, reps: e.target.value }))}/></label><label className="field"><span>Weight (lb)</span><input required type="number" min="0" max="10000" step="0.5" value={workout.weight} onChange={e => setWorkout(w => ({ ...w, weight: e.target.value }))}/></label></div><button className="button button-primary full" type="submit"><Plus size={18}/> Add exercise</button></form><div className="tips-card"><Dumbbell size={18}/><span>Enter <strong>0 lb</strong> for bodyweight exercises. Exercises are recorded as completed sets.</span></div></section>
-            <section className="panel"><SectionHeader title="Workout history" description="Your most recently logged exercises." action={<Pill>{data.workouts.length} total</Pill>}/>{data.workouts.length ? <div className="history-list">{[...data.workouts].sort((a,b) => b.loggedAt - a.loggedAt).map(w => <div className="history-item" key={w.id}><div className="history-icon"><Dumbbell size={18}/></div><div><strong>{w.exercise}</strong><small>{w.sets} sets × {w.reps} reps · {n(w.weight, 1)} lb</small><small>{w.date === today ? "Today" : w.date}</small></div><button className="delete-button" onClick={() => removeWorkout(w.id)} aria-label={`Delete ${w.exercise}`}><Trash2 size={17}/></button></div>)}</div> : <Empty icon={Dumbbell} heading="Your training starts here" text="Log your first exercise to start building a workout history."/>}</section></div>
+            <section className="panel"><SectionHeader title="Workout history" description="Your most recently logged exercises." action={<Pill>{data.workouts.length} total</Pill>}/>{data.workouts.length ? <div className="history-list">{[...data.workouts].sort((a,b) => b.loggedAt - a.loggedAt).map(w => <div className="history-item" key={w.id}><div className="history-icon"><Dumbbell size={18}/></div><div><strong>{w.exercise}</strong><small>{w.cardioCalories != null ? `Cardio · ${n(w.cardioCalories)} kcal estimated` : `${w.sets} sets × ${w.reps} reps · ${n(w.weight,1)} lb`}</small><small>{w.date === today ? "Today" : w.date}</small></div><button className="delete-button" onClick={() => removeWorkout(w.id)} aria-label={`Delete ${w.exercise}`}><Trash2 size={17}/></button></div>)}</div> : <Empty icon={Dumbbell} heading="Your training starts here" text="Log your first exercise to start building a workout history."/>}</section></div>
+            <section className="panel ff-block">
+              <SectionHeader title="Log cardio" description="Record a workout and optionally enter an estimated calorie burn from your device. It won't affect nutrition unless you opt in in Settings."/>
+              <form className="custom-form" onSubmit={e=>{e.preventDefault();const fd=new FormData(e.currentTarget);const exercise=String(fd.get("exercise")??"").trim();if(!exercise)return;
+                const c=Number(fd.get("calories")||0);setData(d=>({...d,workouts:[...d.workouts,{id:uid(),exercise,sets:0,reps:0,weight:0,date:today,loggedAt:Date.now(),cardioCalories:c}]}));e.currentTarget.reset();setToast("Cardio activity logged");}}>
+                <div className="settings-fields"><label className="field"><span>Cardio activity</span><input name="exercise" required maxLength={80} placeholder="e.g. Cycling"/></label><label className="field"><span>Estimated calories burned (optional)</span><input name="calories" type="number" min="0" max="5000" step="1"/></label></div><button className="button button-primary" type="submit">Log cardio</button>
+              </form>
+            </section>
+            <WorkoutRoutines onLog={exercises=>{const loggedAt=Date.now();setData(d=>({...d,workouts:[...d.workouts,...exercises.map(ex=>({...ex,id:uid(),date:today,loggedAt}))]}));setToast("Workout saved");}}/>
           </>}
 
           {screen === "activity" && <>
@@ -643,19 +688,28 @@ export default function ForgeFit() {
               </div>
             </section>
             <div className="notice"><Info size={17}/><span>Calorie estimates depend on weight and assume moderate, level walking. They are not measured calories. If your calorie goal already accounts for your usual walking, applying these credits may double count activity. You can disable credits in Settings.</span></div>
+            <FastingTracker/>
           </>}
 
           {screen === "coach" && <>
             <section className="page-heading"><div><div className="eyebrow">MAKE MEALS EASIER</div><h1>ForgeFit <span>meal coach.</span></h1><p>Ask for meal ideas built around your remaining nutrition goals and preferences.</p></div><Pill kind="teal"><Sparkles size={13}/> Personalized</Pill></section>
             <section className="two-col-layout"><div className="panel">
               <SectionHeader title="What should I make?" description="Uses your food diary totals and goals; no personal information is needed to get ideas."/>
-              <div className="coach-context"><div><span>Calories left</span><strong>{n(Math.max(0,remaining))}</strong></div><div><span>Protein left</span><strong>{n(Math.max(0,data.goals.protein-totals.protein))} g</strong></div><div><span>Meals logged</span><strong>{todayFoods.length}</strong></div></div>
+              <div className="coach-context"><div><span>Calories left</span><strong>{n(Math.max(0,remaining))}</strong></div><div><span>Protein left</span><strong>{n(Math.max(0,todayGoals.protein-totals.protein))} g</strong></div><div><span>Meals logged</span><strong>{todayFoods.length}</strong></div></div>
               <form onSubmit={askCoach} className="coach-form"><div className="settings-fields"><label className="field"><span>Meal</span><select value={coachMeal} onChange={e=>setCoachMeal(e.target.value as Meal)}>{MEALS.map(m=><option key={m}>{m}</option>)}</select></label><label className="field"><span>Dietary preference</span><select value={coachDiet} onChange={e=>setCoachDiet(e.target.value)}>{['None','Vegetarian','Vegan','Dairy-free'].map(v=><option key={v}>{v}</option>)}</select></label></div><label className="field"><span>Ingredients on hand (comma-separated; only these will be used)</span><input value={coachIngredients} maxLength={300} onChange={e=>setCoachIngredients(e.target.value)} placeholder="Chicken, rice, broccoli…"/></label><label className="field"><span>Exclude / avoid these foods (comma-separated)</span><input value={coachAvoid} maxLength={200} onChange={e=>setCoachAvoid(e.target.value)} placeholder="Peanuts, dairy, mushrooms…"/><small className="tiny-muted">Recipe filters are not an allergy-safety guarantee; always check ingredients.</small></label><label className="field"><span>Ask your coach</span><textarea required rows={4} maxLength={500} value={coachQuestion} onChange={e=>setCoachQuestion(e.target.value)} placeholder="What can I make for dinner that's high protein?"/></label><ActionButton type="submit" disabled={coachLoading} variant="primary" fullWidth><Sparkles size={18}/>{coachLoading?'Building ideas…':'Get meal ideas'}</ActionButton></form>
             </div><div className="panel coach-answer"><SectionHeader title="Your meal ideas" description="Suggestions update when you submit a new question." action={coachMode?<Pill kind={coachMode==='ai'?'teal':'orange'}>{coachMode==='ai'?'AI-powered':'Built-in smart coach'}</Pill>:undefined}/>
               {coachAnswer ? <div className="coach-response">{coachAnswer.split(/\n/).map((line,i)=><p key={i}>{line.split(/(\*\*[^*]+\*\*)/g).map((part,j)=>part.startsWith('**')&&part.endsWith('**')?<strong key={j}>{part.slice(2,-2)}</strong>:<span key={j}>{part}</span>)}</p>)}</div> : <Empty icon={Sparkles} heading="A meal idea for your goals" text="Tell ForgeFit what you're craving, what ingredients you have, and any dietary preferences."/>}
               {coachNotice && <div className="notice"><Info size={17}/>{coachNotice}</div>}
               <div className="notice"><Info size={17}/><span>When you enter ingredients, ForgeFit uses a strict built-in recipe builder so no unlisted core foods appear. With no pantry list, it can offer general meal ideas (or optional paid AI if you configure an API key on the server). Recipe nutrition is not verified: check portions and allergens before logging.</span></div>
             </div></section>
+            <section className="panel ff-block">
+              <SectionHeader title="Discover recipes" description="Original meal ideas with estimated macros from measured ingredients. Bookmark one to log it later from Food."/>
+              <div className="ff-recipe-list">{DISCOVER_RECIPES.map(recipe=>{const macros=recipeNutrition(recipe.ingredients), saved=data.recipes.some(r=>r.id===recipe.id);
+                return <article className="ff-recipe-card" key={recipe.id}><div><strong>{recipe.name}</strong><small>{n(macros.calories)} kcal · {n(macros.protein,1)} g protein per serving</small><p>{recipe.instructions}</p>
+                  <ul>{recipe.ingredients.map(item=><li key={item.id}>{item.grams} g · {item.name}</li>)}</ul></div>
+                <button type="button" className="button button-outline" disabled={saved} onClick={()=>{setData(d=>({...d,recipes:[{...recipe,createdAt:Date.now()},...d.recipes]}));setToast("Recipe bookmarked");}}>{saved?"Bookmarked":"Bookmark recipe"}</button></article>;
+              })}</div>
+            </section>
           </>}
 
           {screen === "progress" && <>
@@ -663,15 +717,19 @@ export default function ForgeFit() {
             <section className="panel ff-block"><SectionHeader title="Trend analytics" description="Compare logged nutrition and activity over different periods." action={<div className="ff-tabs">{([7,30,90] as const).map(days=><button key={days} type="button" className={progressRange===days?'ff-selected':''} onClick={()=>setProgressRange(days)}>{days}d</button>)}</div>}/><div className="ff-analytics"><div><small>Days with food logged</small><strong>{trackedDays.length} / {progressRange}</strong></div><div><small>Avg intake / logged day</small><strong>{trackedDays.length?`${n(avgOf('calories'))} kcal`:'—'}</strong></div><div><small>Avg protein / logged day</small><strong>{trackedDays.length?`${n(avgOf('protein'))} g`:'—'}</strong></div><div><small>Avg steps / reported day</small><strong>{trackedStepDays.length?n(stepAverage):'—'}</strong></div><div><small>Weight change / interval</small><strong>{weightDelta==null?'2 weigh-ins needed':`${weightDelta>=0?'+':''}${n(weightDelta,1)} lb`}</strong></div></div><div className="ff-trend-chart" role="img" aria-label={`Food calorie history across ${progressRange} days; bars are averages of recorded days only`}>{trendBuckets.map((b,i)=><div className="ff-trend-col" key={i}><div className="ff-trend-bar-wrap"><div className="ff-trend-bar" style={{height:b.logged?`${Math.max(3,b.value/trendMax*100)}%`:'0%',opacity:b.logged?1:.2}} title={b.logged?`${b.label}: ${n(b.value)} kcal average across ${b.logged} logged day(s)`:`${b.label}: no logs`}/></div><small>{b.label}</small></div>)}</div><p className="tiny-muted">Averages exclude unlogged days. For 30/90 days, bars group roughly one week. Unlogged meals can make calorie averages incomplete; weight change is not a smoothed trend.</p></section>
             <section className="mini-grid progress-mini"><div className="stat-panel"><div className="stat-icon teal-bg"><Flame size={20}/></div><div><span>Total food entries</span><strong>{data.foods.length}</strong></div></div><div className="stat-panel"><div className="stat-icon orange-bg"><Dumbbell size={20}/></div><div><span>Exercises tracked</span><strong>{data.workouts.length}</strong></div></div><div className="stat-panel"><div className="stat-icon violet-bg"><Scale size={20}/></div><div><span>Latest weight</span><strong>{latestWeight ? `${n(latestWeight.weight, 1)} lb` : "—"}</strong></div></div></section>
             <section className="panel activity-history"><SectionHeader title="Activity over the last 7 days" description="Daily steps and water you've entered."/><div className="activity-history-grid"><div><div className="activity-history-head"><strong>Steps</strong><span>Goal {n(data.activityPrefs.stepGoal)} / day</span></div><div className="activity-bars">{activityDays.map(d => <div key={d.key} className="activity-bar-day"><span className="activity-bar" title={`${d.label}: ${n(d.steps)} steps`} style={{height: `${Math.max(2, d.steps / maxSteps * 100)}%`, opacity: d.steps ? 1 : .17 }}/><small>{d.label}</small></div>)}</div></div><div><div className="activity-history-head"><strong>Water</strong><span>Goal {n(data.activityPrefs.waterOz)} oz / day</span></div><div className="activity-bars">{activityDays.map(d => <div key={d.key} className="activity-bar-day"><span className="activity-bar teal-bar" title={`${d.label}: ${n(d.water, 1)} fl oz`} style={{height: `${Math.max(2, d.water / Math.max(data.activityPrefs.waterOz, ...activityDays.map(x => x.water), 1) * 100)}%`, opacity: d.water ? 1 : .17 }}/><small>{d.label}</small></div>)}</div></div></div><p className="tiny-muted">Unlogged days are blank, not necessarily zero activity.</p></section>
-            <section className="two-col-layout"><div className="panel chart-panel"><SectionHeader title="Daily calorie intake" description="Intake logged over the past week."/><div className="chart-wrap"><div className="chart-grid"><div className="goal-line" style={{ bottom: `${data.goals.calories / maxGraph * 100}%` }}><span>Goal</span></div>{days.map((day) => <div className="chart-column" key={day.key}><div className="bar-box"><span className="chart-bar" title={`${day.label}: ${n(day.value)} kcal`} style={{ height: day.value ? `${Math.max(3, day.value / maxGraph * 100)}%` : "3px", opacity: day.value ? 1 : .22 }}/></div><span className="chart-label">{day.label}</span></div>)}</div></div><div className="chart-legend"><span><i className="legend-dot"/> Logged calories</span><span><i className="legend-line"/> Daily goal ({n(data.goals.calories)})</span></div><p className="tiny-muted">A zero-height bar means no logged calories, not necessarily zero consumed.</p></div>
+            <section className="two-col-layout"><div className="panel chart-panel"><SectionHeader title="Daily calorie intake" description="Intake logged over the past week."/><div className="chart-wrap"><div className="chart-grid"><div className="goal-line" style={{ bottom: `${todayGoals.calories / maxGraph * 100}%` }}><span>Today’s goal</span></div>{days.map((day) => <div className="chart-column" key={day.key}><div className="bar-box"><span className="chart-bar" title={`${day.label}: ${n(day.value)} kcal`} style={{ height: day.value ? `${Math.max(3, day.value / maxGraph * 100)}%` : "3px", opacity: day.value ? 1 : .22 }}/></div><span className="chart-label">{day.label}</span></div>)}</div></div><div className="chart-legend"><span><i className="legend-dot"/> Logged calories</span><span><i className="legend-line"/> Daily goal ({n(todayGoals.calories)})</span></div><p className="tiny-muted">A zero-height bar means no logged calories, not necessarily zero consumed.</p></div>
             <div className="panel"><SectionHeader title="Body weight" description="Track your trend in pounds."/><form className="weight-form" onSubmit={addWeight}><label className="field"><span>Today's weight (lb)</span><input required type="number" min="1" max="2000" step="0.1" placeholder="e.g. 175.5" value={weightInput} onChange={e => setWeightInput(e.target.value)}/></label><button type="submit" className="button button-primary"><Plus size={17}/> Save</button></form>{data.weights.length ? <div className="weight-history">{[...data.weights].sort((a,b) => b.loggedAt - a.loggedAt).slice(0, 8).map((item, i) => <div key={item.id} className="weight-row"><span><Scale size={15}/> {item.date === today ? "Today" : item.date}</span><strong>{n(item.weight, 1)} lb</strong>{i === 0 && <Pill kind="teal">Latest</Pill>}</div>)}</div> : <Empty icon={Scale} heading="No weigh-ins yet" text="Save your first weight to begin tracking."/>}</div></section>
+            <PremiumReports today={today} data={data} calorieGoalForDate={date=>goalsForDay(date,data.goals,data.nutritionPrefs).calories}/>
           </>}
 
           {screen === "settings" && <>
             <section className="page-heading"><div><div className="eyebrow">MAKE IT YOURS</div><h1>Your <span>settings.</span></h1><p>Personalize nutrition and daily activity goals.</p></div><Pill kind="teal"><ShieldCheck size={13}/> Local mode</Pill></section>
-            <div className="two-col-layout"><section className="panel"><SectionHeader title="Daily nutrition goals" description="These targets are placeholders until you choose your own."/><form onSubmit={saveGoals}><div className="settings-fields">{(["calories", "protein", "carbs", "fat"] as const).map(key => <label className="field" key={key}><span>{key.charAt(0).toUpperCase() + key.slice(1)} ({key === "calories" ? "kcal" : "g"})</span><input required type="number" min="1" max="100000" step="1" value={goalsInput[key]} onChange={e => setGoalsInput(g => ({ ...g, [key]: Number(e.target.value) }))}/></label>)}</div><ActionButton type="submit" variant="primary"><Check size={17}/> Save goals</ActionButton></form></section>
-            <section className="panel"><SectionHeader title="Your data" description="Important information about this starter app."/><div className="settings-note"><ShieldCheck size={20}/><div><strong>Saved on this browser only</strong><p>Entries are stored in localStorage. There is no login, cloud backup, or cross-device sync in v0.4. Clearing this browser's data will remove your entries.</p></div></div><div className="settings-note"><CircleHelp size={20}/><div><strong>Health sync status</strong><p>Manual and CSV step entry work in the browser. The Apple Health connection panel is under Activity; direct step sync requires the native iPhone wrapper and your permission. Android Health Connect needs its own native integration.</p></div></div><ActionButton variant="danger" onClick={clearData}><Trash2 size={16}/> Delete all local data</ActionButton></section></div>
-            <section className="panel settings-activity-panel"><SectionHeader title="Water, steps & calorie credits" description="Choose daily goals and the weight used for walking estimates."/><form onSubmit={saveActivityPrefs}><div className="settings-fields"><label className="field"><span>Water goal (fl oz per day)</span><input required type="number" min="1" max="300" step="0.1" value={activityInput.waterOz} onChange={e => setActivityInput(v => ({...v, waterOz: Number(e.target.value)}))}/></label><label className="field"><span>Step goal (steps per day)</span><input required type="number" min="1" max="100000" step="1" value={activityInput.stepGoal} onChange={e => setActivityInput(v => ({...v, stepGoal: Number(e.target.value)}))}/></label><label className="field"><span>Walking estimate weight (lb, optional)</span><input type="number" min="0" max="1500" step="0.1" value={activityInput.bodyWeightLb || ""} placeholder="Enter your body weight" onChange={e => setActivityInput(v => ({...v, bodyWeightLb: Number(e.target.value)}))}/><small className="tiny-muted">This weight takes priority over weigh-ins from Progress. Clear it to use the latest Progress weigh-in.</small></label></div><label className="activity-checkbox"><input type="checkbox" checked={activityInput.creditStepCalories} onChange={e => setActivityInput(v => ({...v, creditStepCalories: e.target.checked}))}/><span><strong>Apply walking calories to net daily calories</strong><small>Turn off if your daily calorie target already includes your usual activity, or if you prefer not to earn calories back.</small></span></label><button type="submit" className="button button-primary"><Check size={17}/> Save activity settings</button></form></section>
+            <div className="two-col-layout">
+              <NutritionGoalEditor base={data.goals} prefs={data.nutritionPrefs} onSave={saveNutrition} key={JSON.stringify(data.goals)}/>
+              <NutritionDisplaySettings base={data.goals} prefs={data.nutritionPrefs} onSave={saveNutrition}/>
+            </div>
+            <section className="panel"><SectionHeader title="Your data" description="Important information about this starter app."/><div className="settings-note"><ShieldCheck size={20}/><div><strong>Saved on this browser only</strong><p>Entries are stored in localStorage. There is no login, cloud backup, or cross-device sync in v0.4. Clearing this browser's data will remove your entries.</p></div></div><div className="settings-note"><CircleHelp size={20}/><div><strong>Health sync status</strong><p>Manual and CSV step entry work in the browser. The Apple Health connection panel is under Activity; direct step sync requires the native iPhone wrapper and your permission. Android Health Connect needs its own native integration.</p></div></div><ActionButton variant="danger" onClick={clearData}><Trash2 size={16}/> Delete all local data</ActionButton></section>
+            <section className="panel settings-activity-panel"><SectionHeader title="Water, steps & calorie credits" description="Choose daily goals and the weight used for walking estimates."/><form onSubmit={saveActivityPrefs}><div className="settings-fields"><label className="field"><span>Water goal (fl oz per day)</span><input required type="number" min="1" max="300" step="0.1" value={activityInput.waterOz} onChange={e => setActivityInput(v => ({...v, waterOz: Number(e.target.value)}))}/></label><label className="field"><span>Step goal (steps per day)</span><input required type="number" min="1" max="100000" step="1" value={activityInput.stepGoal} onChange={e => setActivityInput(v => ({...v, stepGoal: Number(e.target.value)}))}/></label><label className="field"><span>Walking estimate weight (lb, optional)</span><input type="number" min="0" max="1500" step="0.1" value={activityInput.bodyWeightLb || ""} placeholder="Enter your body weight" onChange={e => setActivityInput(v => ({...v, bodyWeightLb: Number(e.target.value)}))}/><small className="tiny-muted">This weight takes priority over weigh-ins from Progress. Clear it to use the latest Progress weigh-in.</small></label></div><label className="activity-checkbox"><input type="checkbox" checked={activityInput.creditStepCalories} onChange={e => setActivityInput(v => ({...v, creditStepCalories: e.target.checked}))}/><span><strong>Apply walking calories to net daily calories</strong><small>Turn off if your daily calorie target already includes your usual activity, or if you prefer not to earn calories back.</small></span></label><label className="activity-checkbox"><input type="checkbox" checked={activityInput.creditWorkoutCalories} onChange={e=>setActivityInput(v=>({...v,creditWorkoutCalories:e.target.checked}))}/><span><strong>Apply manually logged cardio calories</strong><small>Leave off if the same activity already counts toward walking credit.</small></span></label><button type="submit" className="button button-primary"><Check size={17}/> Save activity settings</button></form></section>
           </>}
         </div>
       </main>
@@ -699,9 +757,13 @@ export default function ForgeFit() {
       </div>
     </BottomSheet>
 
+    {fastMacroOpen&&<FastMacroLog open={fastMacroOpen} onClose={closeFastMacro} date={diaryDate} meal={meal} onAdd={quickAddMacros}/>}
     {scannerOpen && <BarcodeScanner onFound={findBarcode} onClose={()=>setScannerOpen(false)}/>}
     <BottomSheet open={selectedFood !== null} onClose={closePortionPicker} title={selectedFood?.name ?? "Food portion"}>
-      {selectedFood && <><p className="tiny-muted">{selectedFood.brand ? selectedFood.brand+' · ':''}{selectedFood.source} · values per 100 grams</p><form className="custom-form" onSubmit={logSelectedFood}><div className="portion-controls"><label className="field"><span>Amount</span><input required type="number" min="0.01" max="10000" step="any" value={foodQuantity} onChange={e=>setFoodQuantity(e.target.value)}/></label><label className="field"><span>Serving size</span><select value={foodUnit} onChange={e=>setFoodUnit(e.target.value)}>{selectedUnits.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label></div><div className="portion-macros"><span>Total weight <b>{n(foodGrams,1)} g</b></span><span>Calories <b>{n(previewMacros?.calories||0,1)} kcal</b></span><span>Protein <b>{n(previewMacros?.protein||0,1)} g</b></span><span>Carbs <b>{n(previewMacros?.carbs||0,1)} g</b></span><span>Fat <b>{n(previewMacros?.fat||0,1)} g</b></span></div><p className="tiny-muted">Serving sizes are based on the product label when available. The app won't guess the weight of a cup or piece for unknown foods.</p><button type="submit" className="button button-primary full"><Plus size={18}/> {portionDestination==='recipe'?'Add measured ingredient to recipe':`Log to ${meal} · ${diaryDate}`}</button></form></>}
+      {selectedFood && <><p className="tiny-muted">{selectedFood.brand ? selectedFood.brand+' · ':''}{selectedFood.source} · values per 100 grams</p><form className="custom-form" onSubmit={logSelectedFood}><div className="portion-controls"><label className="field"><span>Amount</span><input required type="number" min="0.01" max="10000" step="any" value={foodQuantity} onChange={e=>setFoodQuantity(e.target.value)}/></label><label className="field"><span>Serving size</span><select value={foodUnit} onChange={e=>setFoodUnit(e.target.value)}>{selectedUnits.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label></div><div className="portion-macros"><span>Total weight <b>{n(foodGrams,1)} g</b></span><span>Calories <b>{n(previewMacros?.calories||0,1)} kcal</b></span><span>Protein <b>{n(previewMacros?.protein||0,1)} g</b></span><span>Carbs <b>{n(previewMacros?.carbs||0,1)} g</b></span><span>Fat <b>{n(previewMacros?.fat||0,1)} g</b></span></div><p className="tiny-muted">Serving sizes are based on the product label when available. The app won't guess the weight of a cup or piece for unknown foods.</p>{portionDestination==='diary'&&<>
+        {portionExtraDates.map((date,i)=><div className="field-row" key={i}><label className="field"><span>Additional diary date {i+1}</span><input type="date" required value={date} onChange={e=>{const next=e.target.value;setPortionExtraDates(d=>d.map((old,j)=>i===j?next:old));}}/></label><button className="button button-outline" type="button" aria-label={`Remove additional date ${i+1}`} onClick={()=>setPortionExtraDates(d=>d.filter((_,j)=>i!==j))}>Remove</button></div>)}
+        {portionExtraDates.length<13&&<button type="button" className="button button-outline" onClick={()=>setPortionExtraDates(d=>[...d,''])}>Add another date</button>}
+      </>}<button type="submit" className="button button-primary full"><Plus size={18}/> {portionDestination==='recipe'?'Add measured ingredient to recipe':portionExtraDates.length?`Log to ${meal} on selected dates`:`Log to ${meal} · ${diaryDate}`}</button></form></>}
     </BottomSheet>
     {showCustom && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowCustom(false); }}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title"><div className="modal-head"><div><span className="panel-overline">PERSONALIZE YOUR DIARY</span><h2 id="custom-title">Create custom food</h2></div><button onClick={() => setShowCustom(false)} className="circle-button" aria-label="Close custom food"><X size={19}/></button></div><form onSubmit={addCustom} className="custom-form"><label className="field"><span>Food name</span><input autoFocus required maxLength={100} placeholder="e.g. Homemade protein smoothie" value={custom.name} onChange={e => setCustom(c => ({ ...c, name: e.target.value }))}/></label><div className="custom-grid">{(["calories", "protein", "carbs", "fat"] as const).map(key => <label className="field" key={key}><span>{key.charAt(0).toUpperCase() + key.slice(1)} ({key === "calories" ? "kcal" : "g"})</span><input required type="number" min="0" max="100000" step="0.1" value={custom[key]} placeholder="0" onChange={e => setCustom(c => ({ ...c, [key]: e.target.value }))}/></label>)}</div><div className="custom-grid">{(['fiber','sugar','sodium'] as const).map(key=><label className="field" key={key}><span>{key==='sodium'?'Sodium (mg)':`${key.charAt(0).toUpperCase()+key.slice(1)} (g)`} · optional</span><input type="number" min="0" max="100000" step="0.1" value={custom[key]} placeholder="Unknown" onChange={e=>setCustom(c=>({...c,[key]:e.target.value}))}/></label>)}</div><div className="notice modal-notice"><Info size={16}/> Values are for one serving. Unknown nutrients may be left blank. Added to {meal}.</div><button className="button button-primary full" type="submit"><Plus size={18}/> Add to diary</button></form></div></div>}
     {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}

@@ -1,19 +1,20 @@
 :root {
-  /* ForgeFit v1 foundation — locked brand palette */
-  --ff-color-bg: #0B151B;
-  --ff-color-sidebar: #0C171D;
-  --ff-color-surface: #14232C;
-  --ff-color-surface-hover: #1A3039;
-  --ff-color-border: #2A3A44;
-  --ff-color-border-soft: #21323C;
-  --ff-color-text: #F1F7F6;
-  --ff-color-muted: #91A8AF;
-  --ff-color-faint: #69818B;
-  --ff-color-teal: #29D3B2;
-  --ff-color-orange: #FF742B;
-  --ff-color-lavender: #A29BFF;
-  --ff-color-focus: #A9E8DA;
-  --ff-color-active: #23453F;
+  color-scheme: dark;
+  /* ForgeFit Midnight Indigo: mint for progress, apricot for action */
+  --ff-color-bg: #101225;
+  --ff-color-sidebar: #13152B;
+  --ff-color-surface: #1B2039;
+  --ff-color-surface-hover: #273150;
+  --ff-color-border: #394465;
+  --ff-color-border-soft: #303958;
+  --ff-color-text: #F7F7FF;
+  --ff-color-muted: #AEB8D3;
+  --ff-color-faint: #9EAAC8;
+  --ff-color-teal: #74E6C4;
+  --ff-color-orange: #FFB182;
+  --ff-color-lavender: #B8AAFF;
+  --ff-color-focus: #D6CEFF;
+  --ff-color-active: #23493F;
 
   --ff-font: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   --ff-font-hero: 38px;
@@ -34,7 +35,7 @@
   --ff-radius-small-card: 14px;
   --ff-radius-card: 18px;
   --ff-radius-pill: 999px;
-  --ff-shadow-card: 0 9px 22px #03090D17;
+  --ff-shadow-card: 0 9px 22px #08091917;
 
   --ff-motion-press: 140ms;
   --ff-motion-page: 200ms;

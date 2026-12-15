@@ -2,6 +2,7 @@
 export const NUTRIENTS = {
   fiber: { label: 'Fiber', unit: 'g' },
   sugar: { label: 'Total sugars', unit: 'g' },
+  sugarAlcohol: { label: 'Sugar alcohol', unit: 'g' },
   sodium: { label: 'Sodium', unit: 'mg' },
   calcium: { label: 'Calcium', unit: 'mg' },
   iron: { label: 'Iron', unit: 'mg' },
@@ -66,7 +67,7 @@ export function fromOpenFoodFacts(product: Record<string, unknown>): CatalogFood
   // Convert minerals to milligrams and vitamin D to micrograms.
   const nutrients100: Nutrients = {};
   const fields: Array<[NutrientKey,string,number]> = [
-    ['fiber','fiber_100g',1], ['sugar','sugars_100g',1], ['sodium','sodium_100g',1000],
+    ['fiber','fiber_100g',1], ['sugarAlcohol','polyols_100g',1], ['sugar','sugars_100g',1], ['sodium','sodium_100g',1000],
     ['calcium','calcium_100g',1000], ['iron','iron_100g',1000], ['potassium','potassium_100g',1000],
     ['vitaminC','vitamin-c_100g',1000], ['vitaminD','vitamin-d_100g',1000000],
   ];
