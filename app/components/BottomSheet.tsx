@@ -14,6 +14,7 @@ export function BottomSheet({ open, onClose, title, children }: { open: boolean;
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const currentPanel = panel.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     panel.current?.focus();
@@ -31,7 +32,9 @@ export function BottomSheet({ open, onClose, title, children }: { open: boolean;
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = previousOverflow;
-      previousFocus?.focus();
+      if (document.activeElement === document.body || currentPanel?.contains(document.activeElement)) {
+        previousFocus?.focus({ preventScroll: true });
+      }
     };
   }, [open, onClose]);
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Activity, ArrowUpRight, CalendarDays, Check, Camera, Sparkles,
   ChevronLeft, ChevronRight, CircleHelp, Dumbbell, Flame, Home,
@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import BarcodeScanner from "./components/BarcodeScanner";
+import { BottomSheet } from "./components/BottomSheet";
 import { Brand, Pill, Ring, MetricBar, Empty, SectionHeader, ActionButton, n } from "./components/ui";
 import { isHealthBridgeAvailable, requestAppleHealthAccess, fetchAppleHealthSteps } from "../lib/healthBridge";
 import { STARTER_FOODS, NUTRIENTS, nutrientKeys, foodUnits, amountsFor, scaledNutrients, sumNutrients, type Nutrients, type CatalogFood } from "../lib/foods";
@@ -40,9 +41,14 @@ const NAV: { id: Screen; label: string; icon: LucideIcon }[] = [
   { id: "progress", label: "Progress", icon: TrendingUp },
   { id: "settings", label: "Settings", icon: Settings },
 ];
-const LABELS: Record<Screen, string> = {
-  home: "Overview", food: "Food diary", train: "Workout tracker", activity: "Daily activity", coach: "Meal coach", progress: "Your progress", settings: "Settings",
-};
+const MOBILE_TABS = NAV.filter(({ id }) => id === "home" || id === "food" || id === "train" || id === "progress");
+const QUICK_ACTIONS: { id: Screen; label: string; icon: LucideIcon }[] = [
+  { id: "food", label: "Log a meal", icon: UtensilsCrossed },
+  { id: "train", label: "Log a workout", icon: Dumbbell },
+  { id: "activity", label: "Water & steps", icon: Droplets },
+  { id: "coach", label: "Meal coach", icon: Sparkles },
+];
+const NAV_HISTORY_KEY = "forgefitNavigation";
 const finite = (x: number, fallback = 0) => Number.isFinite(x) ? Math.max(0, x) : fallback;
 const waterMl = (ounces: number) => Math.round(ounces * 29.5735);
 // Estimate extra calories ABOVE resting metabolism from walking, assuming moderate pace.
@@ -86,6 +92,11 @@ function loadStore(): Store {
 
 export default function ForgeFit() {
   const [screen, setScreen] = useState<Screen>("home");
+  const [quickActionsOpen, setQuickActionsOpen] = useState(false);
+  const closeQuickActions = useCallback(() => setQuickActionsOpen(false), []);
+  const mainRef = useRef<HTMLElement>(null);
+  const foodSearchRef = useRef<HTMLInputElement>(null);
+  const didNavigate = useRef(false);
   const [data, setData] = useState<Store>(INITIAL_STORE);
   const [hydrated, setHydrated] = useState(false);
   const [search, setSearch] = useState("");
@@ -97,6 +108,7 @@ export default function ForgeFit() {
   const [catalogNotice,setCatalogNotice] = useState('Search Open Food Facts + USDA, or choose from starter foods.');
   const [scannerOpen,setScannerOpen] = useState(false);
   const [selectedFood,setSelectedFood] = useState<CatalogFood|null>(null);
+  const closePortionPicker = useCallback(() => setSelectedFood(null), []);
   const [foodQuantity,setFoodQuantity] = useState('1');
   const [foodUnit,setFoodUnit] = useState('serving');
   const [coachQuestion,setCoachQuestion] = useState('What should I make for dinner that fits my macros?');
@@ -141,11 +153,25 @@ export default function ForgeFit() {
       setScreen(NAV.some((item) => item.id === fragment) ? fragment as Screen : "home");
     };
     resolveHash();
-    window.addEventListener("popstate", resolveHash);
-    window.addEventListener("hashchange", resolveHash);
+    const onLocationChange = () => {
+      didNavigate.current = true;
+      closeQuickActions();
+      resolveHash();
+    };
+    window.addEventListener("popstate", onLocationChange);
+    window.addEventListener("hashchange", onLocationChange);
     setHydrated(true);
-    return () => { window.removeEventListener("popstate", resolveHash); window.removeEventListener("hashchange", resolveHash); };
-  }, []);
+    return () => {
+      window.removeEventListener("popstate", onLocationChange);
+      window.removeEventListener("hashchange", onLocationChange);
+    };
+  }, [closeQuickActions]);
+  useLayoutEffect(() => {
+    if (!didNavigate.current) return;
+    didNavigate.current = false;
+    window.scrollTo({ top: 0, behavior: "instant" });
+    mainRef.current?.focus({ preventScroll: true });
+  }, [screen]);
   useEffect(() => {
     if (!hydrated) return;
     try { window.localStorage.setItem("forgefit:v1", JSON.stringify(data)); } catch { /* browser storage disabled/full */ }
@@ -176,12 +202,21 @@ export default function ForgeFit() {
   const selectedGramFactor = selectedUnits.find(u=>u.id===foodUnit)?.grams || 1;
   const foodGrams = Math.max(0, Number(foodQuantity)||0)*selectedGramFactor;
   const previewMacros = selectedFood ? amountsFor(selectedFood,foodGrams):null;
-  const go = (next: Screen) => {
-    if (next !== screen) {
-      window.history.pushState(null, "", next === "home" ? window.location.pathname : `#${next}`);
-      setScreen(next);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+  const go = (next: Screen, replace = false) => {
+    closeQuickActions();
+    if (next === screen) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
     }
+    const url = next === "home" ? window.location.pathname + window.location.search : `#${next}`;
+    if (replace) window.history.replaceState(null, "", url);
+    else window.history.pushState({ [NAV_HISTORY_KEY]: true }, "", url);
+    didNavigate.current = true;
+    setScreen(next);
+  };
+  const goBack = () => {
+    if (window.history.state?.[NAV_HISTORY_KEY]) window.history.back();
+    else go("home", true);
   };
   const addFood = (food: FoodItem) => {
     const log: FoodLog = { ...food, logId: uid(), date: diaryDate, meal, servings: 1, loggedAt: Date.now() };
@@ -224,7 +259,7 @@ export default function ForgeFit() {
     finally {setFoodLoading(false);}
   };
   const findBarcode = async (barcode:string) => {
-    setScannerOpen(false);setScreen('food');
+    setScannerOpen(false);go('food');
     setSearchHasRun(true);setFoodLoading(true);setSearch('');setCatalogNotice('Looking up barcode '+barcode+'…');
     try {
       const response=await fetch(`/api/foods?barcode=${encodeURIComponent(barcode)}`);
@@ -489,17 +524,25 @@ export default function ForgeFit() {
 
     <div className="main-column">
       <header className="topbar"><div className="mobile-brand"><Brand /></div><div className="top-location"><span className="live-dot" /> Personal fitness dashboard</div><div className="topbar-actions"><Pill kind="teal"><Activity size={13} /> ForgeFit v0.4</Pill><button className="circle-button" title="Settings" aria-label="Settings" onClick={() => go("settings")}><Settings size={18}/></button></div></header>
-      <main className="main-content">
+      <main className="main-content" ref={mainRef} tabIndex={-1}>
         <div key={screen} className="page-enter">
-          {screen !== "home" && <button type="button" className="back-link" onClick={() => go("home")}><ChevronLeft size={17}/> Back to overview</button>}
+          {screen !== "home" && <button type="button" className="back-link" onClick={goBack}><ChevronLeft size={19} aria-hidden="true"/> Back</button>}
 
           {screen === "home" && <>
-            <section className="welcome"><div><div className="eyebrow"><span className="eyebrow-dot" /> YOUR DAILY OVERVIEW</div><h1>Build your <span>best self.</span></h1><p>Every meal, every rep, every day adds up.</p></div><div className="date-pill"><CalendarDays size={17} /> {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</div></section>
+            <section className="welcome"><div><h1>Today’s <span>dashboard</span></h1><p>Nutrition, training, and activity at a glance.</p></div><div className="date-pill"><CalendarDays size={17} /> {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</div></section>
             <section className="dashboard-grid">
               <div className="panel nutrition-panel">
                 <div className="panel-heading"><div><span className="panel-overline">TODAY'S NUTRITION</span><h2>Calorie overview</h2></div><span className="icon-square teal-bg"><Flame size={19}/></span></div>
-                <div className="calorie-area"><Ring value={totals.calories} total={data.goals.calories} title={`${n(Math.round(totals.calories))}`} subtitle="eaten today"/><div className="calorie-stats"><span className="muted-label">Daily goal</span><strong>{n(data.goals.calories)} <small>kcal</small></strong><div className="hairline" /><span className="muted-label">Walking credit · {n(todaySteps)} steps</span><strong className="orange-text">{canEstimateSteps ? `−${n(creditedStepCalories)}` : "Needs weight"} <small>{canEstimateSteps ? "kcal" : ""}</small></strong><div className="hairline" /><span className="muted-label">Net calories</span><strong>{n(Math.round(netCalories))} <small>kcal</small></strong><div className="hairline" /><span className="muted-label">Remaining</span><strong className="teal-text">{n(Math.round(remaining))} <small>kcal</small></strong></div></div>
-                <p className="calorie-explainer">Net = food eaten − estimated walking calories credited. {todaySteps > 0 && !canEstimateSteps ? "Add body weight in Activity, Progress, or Settings to estimate walking calories." : "Walking calories are approximate and can be turned off in Settings."}</p>
+                <div className="calorie-area">
+                  <Ring value={netCalories} total={data.goals.calories} title={n(Math.abs(Math.round(remaining)))} subtitle={remaining < 0 ? "kcal over goal" : "kcal left today"}/>
+                  <div className="calorie-stats">
+                    <span className="muted-label">Eaten today</span><strong>{n(totals.calories)} <small>kcal</small></strong>
+                    <div className="hairline" />
+                    <span className="muted-label">Daily goal</span><strong>{n(data.goals.calories)} <small>kcal</small></strong>
+                    {creditedStepCalories > 0 && <><div className="hairline" /><span className="muted-label">Walking credit</span><strong>−{n(creditedStepCalories)} <small>kcal</small></strong></>}
+                  </div>
+                </div>
+                <p className="calorie-explainer">{todaySteps > 0 && !canEstimateSteps ? "Add your weight in Activity to estimate walking calories." : creditedStepCalories > 0 ? `Net: ${n(netCalories)} kcal after estimated walking credit.` : "Walking credit is optional in Settings."}</p>
                 <div className="metrics-grid"><MetricBar label="Protein" current={totals.protein} goal={data.goals.protein} color="var(--teal)"/><MetricBar label="Carbs" current={totals.carbs} goal={data.goals.carbs} color="var(--orange)"/><MetricBar label="Fat" current={totals.fat} goal={data.goals.fat} color="var(--lavender)"/></div>
               </div>
               <div className="panel quick-panel"><div className="panel-heading"><div><span className="panel-overline">KEEP IT MOVING</span><h2>Quick actions</h2></div><span className="icon-square orange-bg"><Target size={19}/></span></div>
@@ -522,12 +565,17 @@ export default function ForgeFit() {
 
           {screen === "food" && <>
             <section className="page-heading"><div><div className="eyebrow">FUEL THE WORK</div><h1>Food <span>diary.</span></h1><p>Search real foods, scan barcodes, and log accurate portions.</p></div><Pill kind="teal">{n(diaryTotals.calories)} kcal logged</Pill></section>
-            <section className="two-col-layout"><div className="panel">
+            <section className="two-col-layout">
+              <div className="panel diary-panel"><SectionHeader title="Your food diary" action={<button type="button" className="button button-primary ff-find-food" onClick={() => foodSearchRef.current?.focus()}><Plus size={17}/> Find food</button>}/>
+              <div className="field-row"><label className="field"><span>Add to meal</span><select value={meal} onChange={e=>setMeal(e.target.value as Meal)}>{MEALS.map(m=><option key={m}>{m}</option>)}</select></label><label className="field"><span>Diary date</span><input type="date" value={diaryDate} max={today} onChange={e=>setDiaryDate(e.target.value || today)}/></label></div>
+              <div className="diary-summary"><strong>{n(diaryTotals.calories)} <small>kcal</small></strong><span>{n(diaryTotals.protein)}g protein · {n(diaryTotals.carbs)}g carbs · {n(diaryTotals.fat)}g fat</span></div>
+              {MEALS.map(m=>{const logs=diaryFoods.filter(f=>f.meal===m);const amount=sumFoods(logs).calories;return <div className="meal-group" key={m}><div className="meal-heading"><strong>{m}</strong><span>{n(amount)} kcal</span></div>{logs.length ? logs.map(f=><div className="logged-food" key={f.logId}><span className="log-initial">{f.name.charAt(0).toUpperCase()}</span><div><strong>{f.name}</strong><small>{f.portionLabel || `${n(f.servings,2)} serving(s)`} · {n(f.calories*f.servings)} kcal</small></div><button aria-label={`${data.favoriteIds.includes(f.id)?'Unfavorite':'Favorite'} ${f.name}`} title="Toggle favorite" className="ff-heart" onClick={()=>toggleFavorite(f.id)}><Heart size={16} fill={data.favoriteIds.includes(f.id)?'currentColor':'none'}/></button><button aria-label={`Remove ${f.name}`} className="delete-button" onClick={()=>removeFood(f.logId)}><Trash2 size={17}/></button></div>) : <div className="meal-empty">Nothing logged yet</div>}</div>})}
+            </div>
+              <div className="panel">
               <SectionHeader title="Search the food databases" description="Packaged food from Open Food Facts and USDA. Manual lookup to respect API rate limits." action={<Pill>Live + fallback</Pill>}/>
-              <form onSubmit={searchCatalog} className="search-line"><div className="input-with-icon"><Search size={19}/><input value={search} onChange={e=>{setSearch(e.target.value);setSearchHasRun(false)}} placeholder="Search branded foods, eggs, rice…" aria-label="Search food databases"/></div><button className="button button-primary" disabled={foodLoading} type="submit"><Search size={16}/>{foodLoading?'Searching…':'Search'}</button></form>
+              <form onSubmit={searchCatalog} className="search-line"><div className="input-with-icon"><Search size={19}/><input value={search} onChange={e=>{setSearch(e.target.value);setSearchHasRun(false)}} placeholder="Search branded foods, eggs, rice…" aria-label="Search food databases" ref={foodSearchRef}/></div><button className="button button-primary" disabled={foodLoading} type="submit"><Search size={16}/>{foodLoading?'Searching…':'Search'}</button></form>
               <div className="food-tool-row"><button type="button" className="button button-outline" onClick={()=>setScannerOpen(true)}><Camera size={17}/> Scan barcode</button><button type="button" className="button button-outline" onClick={()=>{setCatalogResults(STARTER_FOODS);setSearchHasRun(false);setCatalogNotice('Showing local starter foods.');setSearch('')}}>Sample foods</button></div>
               <p className="tiny-muted food-notice" role="status">{catalogNotice}</p>
-              <div className="field-row"><label className="field"><span>Add to meal</span><select value={meal} onChange={e=>setMeal(e.target.value as Meal)}>{MEALS.map(m=><option key={m}>{m}</option>)}</select></label><label className="field"><span>Diary date</span><input type="date" value={diaryDate} max={today} onChange={e=>setDiaryDate(e.target.value || today)}/></label></div>
               <div className="ff-quick" aria-label="Fast food logging">
                 <div className="ff-between"><strong>Quick log</strong><div className="ff-tabs"><button type="button" className={quickList==='recent'?'ff-selected':''} onClick={()=>setQuickList('recent')}>Recent</button><button type="button" className={quickList==='favorites'?'ff-selected':''} onClick={()=>setQuickList('favorites')}>Favorites</button></div></div>
                 <div className="ff-quick-list">{quickFoods.length ? quickFoods.map(f=><div key={f.id} className="ff-quick-row"><button className="ff-heart" onClick={()=>toggleFavorite(f.id)} title={data.favoriteIds.includes(f.id)?'Remove favorite':'Save favorite'} aria-label={`Favorite ${f.name}`}><Heart size={16} fill={data.favoriteIds.includes(f.id)?'currentColor':'none'}/></button><div className="food-info"><strong>{f.name}</strong><small>{f.portionLabel || f.detail} · {n(f.calories)} kcal</small></div><button type="button" className="button button-outline ff-small" onClick={()=>logAgain(f)}><Plus size={15}/> Log</button></div>) : <p className="tiny-muted">{quickList==='favorites'?'Tap a heart beside a logged food to save a favorite.':'Recently logged foods will appear here.'}</p>}</div>
@@ -537,10 +585,8 @@ export default function ForgeFit() {
               <div className="food-results">{filteredFoods.length ? filteredFoods.map(food=><div className="food-result" key={food.id}><span className="food-avatar"><Leaf size={19}/></span><div className="food-info"><strong>{food.name}</strong><small>{food.brand ? food.brand+' · ':''}{food.source} · {n(food.kcal100)} kcal / 100 g</small></div><button className="add-square" onClick={()=>selectCatalogFood(food,recipeOpen?'recipe':'diary')} aria-label={`Choose portion of ${food.name}`} title="Choose serving size"><Plus size={20}/></button></div>) : <Empty icon={Search} heading="No complete nutrition entry found" text="Try a broader name, another barcode, or create a custom food from its label."/>}</div>
               <button className="button button-outline full" onClick={()=>setShowCustom(true)}><Plus size={17}/> Create custom food</button>
               <p className="tiny-muted food-disclaimer">Community-submitted and public database values can be missing or wrong. Always check the product label. Cup/piece conversions appear only when a food has a known weight for that measure.</p>
-            </div><div className="panel diary-panel"><SectionHeader title="Your food diary" description="Breakfast · Lunch · Dinner · Snacks" action={<Pill>{diaryDate===today?'Today':diaryDate}</Pill>}/>
-              <div className="diary-summary"><strong>{n(diaryTotals.calories)} <small>kcal</small></strong><span>{n(diaryTotals.protein)}g protein · {n(diaryTotals.carbs)}g carbs · {n(diaryTotals.fat)}g fat</span></div>
-              {MEALS.map(m=>{const logs=diaryFoods.filter(f=>f.meal===m);const amount=sumFoods(logs).calories;return <div className="meal-group" key={m}><div className="meal-heading"><strong>{m}</strong><span>{n(amount)} kcal</span></div>{logs.length ? logs.map(f=><div className="logged-food" key={f.logId}><span className="log-initial">{f.name.charAt(0).toUpperCase()}</span><div><strong>{f.name}</strong><small>{f.portionLabel || `${n(f.servings,2)} serving(s)`} · {n(f.calories*f.servings)} kcal</small></div><button aria-label={`${data.favoriteIds.includes(f.id)?'Unfavorite':'Favorite'} ${f.name}`} title="Toggle favorite" className="ff-heart" onClick={()=>toggleFavorite(f.id)}><Heart size={16} fill={data.favoriteIds.includes(f.id)?'currentColor':'none'}/></button><button aria-label={`Remove ${f.name}`} className="delete-button" onClick={()=>removeFood(f.logId)}><Trash2 size={17}/></button></div>) : <div className="meal-empty">Nothing logged yet</div>}</div>})}
-            </div></section>
+            </div>
+            </section>
             <section className="panel ff-block">
               <SectionHeader title="Saved meals & recipe builder" description="Build from exact food portions; log one serving anytime." action={<button className="button button-outline" onClick={()=>setRecipeOpen(v=>!v)}><BookOpen size={16}/>{recipeOpen?'Close builder':'Create recipe'}</button>}/>
               {recipeOpen && <form onSubmit={saveRecipe} className="ff-recipe-form"><div className="settings-fields"><label className="field"><span>Recipe name</span><input required maxLength={100} value={recipeName} onChange={e=>setRecipeName(e.target.value)} placeholder="Chicken rice bowl"/></label><label className="field"><span>Total servings yielded</span><input required type="number" min="1" max="100" step="1" value={recipeYield} onChange={e=>setRecipeYield(e.target.value)}/></label></div><p className="tiny-muted">Search foods above and tap + to add each measured ingredient. Each saved serving gets 1 / yield of total nutrition.</p>{recipeDraft.length ? <div className="ff-recipe-items">{recipeDraft.map((item,i)=><div className="ff-quick-row" key={`${item.id}:${i}`}><span className="food-info"><strong>{item.name}</strong><small>{n(item.grams,1)}g · {n(item.calories)} kcal</small></span><button type="button" className="delete-button" aria-label={`Remove ${item.name} ingredient`} onClick={()=>setRecipeDraft(d=>d.filter((_,j)=>j!==i))}><Trash2 size={16}/></button></div>)}<div className="ff-between"><strong>Total recipe: {n(recipeNutrition(recipeDraft).calories)} kcal</strong><span>{n(recipeNutrition(recipeDraft).protein)}g protein</span></div></div>:<p className="ff-helper">No ingredients yet. Use the food search above.</p>}<button disabled={!recipeDraft.length} type="submit" className="button button-primary"><Check size={16}/> Save measured recipe</button></form>}
@@ -631,10 +677,32 @@ export default function ForgeFit() {
       </main>
       <footer className="footer">© ForgeFit · Built to move with you <span>v0.4 local preview</span></footer>
     </div>
-    <nav className="bottom-nav" aria-label="Mobile navigation">{NAV.map(({ id, icon: Icon, label }) => <button key={id} type="button" onClick={() => go(id)} className={screen === id ? "active" : ""} aria-current={screen === id ? "page" : undefined}><Icon size={21} strokeWidth={screen === id ? 2.6 : 1.8}/><span>{label}</span></button>)}</nav>
+    <nav className="bottom-nav" aria-label="Mobile navigation">
+      {MOBILE_TABS.map(({ id, icon: Icon, label }, index) => (
+        <div className="ff-tab-slot" key={id}>
+          {index === 2 && <button type="button" className="ff-quick-trigger" aria-label="Quick actions" aria-haspopup="dialog" aria-expanded={quickActionsOpen} onClick={() => setQuickActionsOpen(true)}>
+            <Plus size={26} strokeWidth={2.4} aria-hidden="true"/>
+          </button>}
+          <button type="button" onClick={() => go(id)} className={screen === id ? "active" : ""} aria-current={screen === id ? "page" : undefined}>
+            <span className="ff-tab-icon"><Icon size={21} strokeWidth={screen === id ? 2.4 : 1.8} aria-hidden="true"/></span><span>{label}</span>
+          </button>
+        </div>
+      ))}
+    </nav>
+    <BottomSheet open={quickActionsOpen} onClose={closeQuickActions} title="Quick actions">
+      <div className="ff-mobile-actions">
+        {QUICK_ACTIONS.map(({ id, icon: Icon, label }) => (
+          <button className="ff-mobile-action" key={id} type="button" onClick={() => go(id)} aria-current={screen === id ? "page" : undefined}>
+            <Icon size={22} aria-hidden="true"/><span>{label}</span><ChevronRight size={17} aria-hidden="true"/>
+          </button>
+        ))}
+      </div>
+    </BottomSheet>
 
     {scannerOpen && <BarcodeScanner onFound={findBarcode} onClose={()=>setScannerOpen(false)}/>}
-    {selectedFood && <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedFood(null)}}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="portion-title"><div className="modal-head"><div><span className="panel-overline">PORTION & MACROS</span><h2 id="portion-title">{selectedFood.name}</h2></div><button className="circle-button" onClick={()=>setSelectedFood(null)} aria-label="Close portion picker"><X size={19}/></button></div><p className="tiny-muted">{selectedFood.brand ? selectedFood.brand+' · ':''}{selectedFood.source} · values per 100 grams</p><form className="custom-form" onSubmit={logSelectedFood}><div className="portion-controls"><label className="field"><span>Amount</span><input required type="number" min="0.01" max="10000" step="any" value={foodQuantity} onChange={e=>setFoodQuantity(e.target.value)}/></label><label className="field"><span>Serving size</span><select value={foodUnit} onChange={e=>setFoodUnit(e.target.value)}>{selectedUnits.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label></div><div className="portion-macros"><span>Total weight <b>{n(foodGrams,1)} g</b></span><span>Calories <b>{n(previewMacros?.calories||0,1)} kcal</b></span><span>Protein <b>{n(previewMacros?.protein||0,1)} g</b></span><span>Carbs <b>{n(previewMacros?.carbs||0,1)} g</b></span><span>Fat <b>{n(previewMacros?.fat||0,1)} g</b></span></div><p className="tiny-muted">Serving sizes are based on the product label when available. The app won't guess the weight of a cup or piece for unknown foods.</p><button type="submit" className="button button-primary full"><Plus size={18}/> {portionDestination==='recipe'?'Add measured ingredient to recipe':`Log to ${meal} · ${diaryDate}`}</button></form></div></div>}
+    <BottomSheet open={selectedFood !== null} onClose={closePortionPicker} title={selectedFood?.name ?? "Food portion"}>
+      {selectedFood && <><p className="tiny-muted">{selectedFood.brand ? selectedFood.brand+' · ':''}{selectedFood.source} · values per 100 grams</p><form className="custom-form" onSubmit={logSelectedFood}><div className="portion-controls"><label className="field"><span>Amount</span><input required type="number" min="0.01" max="10000" step="any" value={foodQuantity} onChange={e=>setFoodQuantity(e.target.value)}/></label><label className="field"><span>Serving size</span><select value={foodUnit} onChange={e=>setFoodUnit(e.target.value)}>{selectedUnits.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label></div><div className="portion-macros"><span>Total weight <b>{n(foodGrams,1)} g</b></span><span>Calories <b>{n(previewMacros?.calories||0,1)} kcal</b></span><span>Protein <b>{n(previewMacros?.protein||0,1)} g</b></span><span>Carbs <b>{n(previewMacros?.carbs||0,1)} g</b></span><span>Fat <b>{n(previewMacros?.fat||0,1)} g</b></span></div><p className="tiny-muted">Serving sizes are based on the product label when available. The app won't guess the weight of a cup or piece for unknown foods.</p><button type="submit" className="button button-primary full"><Plus size={18}/> {portionDestination==='recipe'?'Add measured ingredient to recipe':`Log to ${meal} · ${diaryDate}`}</button></form></>}
+    </BottomSheet>
     {showCustom && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowCustom(false); }}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title"><div className="modal-head"><div><span className="panel-overline">PERSONALIZE YOUR DIARY</span><h2 id="custom-title">Create custom food</h2></div><button onClick={() => setShowCustom(false)} className="circle-button" aria-label="Close custom food"><X size={19}/></button></div><form onSubmit={addCustom} className="custom-form"><label className="field"><span>Food name</span><input autoFocus required maxLength={100} placeholder="e.g. Homemade protein smoothie" value={custom.name} onChange={e => setCustom(c => ({ ...c, name: e.target.value }))}/></label><div className="custom-grid">{(["calories", "protein", "carbs", "fat"] as const).map(key => <label className="field" key={key}><span>{key.charAt(0).toUpperCase() + key.slice(1)} ({key === "calories" ? "kcal" : "g"})</span><input required type="number" min="0" max="100000" step="0.1" value={custom[key]} placeholder="0" onChange={e => setCustom(c => ({ ...c, [key]: e.target.value }))}/></label>)}</div><div className="custom-grid">{(['fiber','sugar','sodium'] as const).map(key=><label className="field" key={key}><span>{key==='sodium'?'Sodium (mg)':`${key.charAt(0).toUpperCase()+key.slice(1)} (g)`} · optional</span><input type="number" min="0" max="100000" step="0.1" value={custom[key]} placeholder="Unknown" onChange={e=>setCustom(c=>({...c,[key]:e.target.value}))}/></label>)}</div><div className="notice modal-notice"><Info size={16}/> Values are for one serving. Unknown nutrients may be left blank. Added to {meal}.</div><button className="button button-primary full" type="submit"><Plus size={18}/> Add to diary</button></form></div></div>}
     {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}
   </div>;
