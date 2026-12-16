@@ -27,6 +27,13 @@ Updated: 2026-12-16. This is the roadmap, feature checklist, research index, bug
 | P2 | Prototype camera Meal Scan | Catalog-backed candidates and editable quantities, mandatory save confirmation, camera-denial/manual fallback, no photo retention by default. Score a fixed set of diverse sample meals before calling it working. No new paid service without approval. |
 | Later | Evaluate Fitbit, email digests, and service-backed support | Separate parity from local workarounds; require provider access, privacy review and maintenance cost. |
 
+## Current sprint and nutrition test fixtures
+
+- **In development:** Meal Coach input and local-only behavior on a dedicated branch. Multi-day logging in the Food diary on a separate branch. No shared file ownership.
+- **Next:** Verify the hosted app at the candidate SHA, then run the native Apple Health test on a signed iPhone build. Browser evidence remains useful but separate.
+- **Nutrition fixtures to add before rollout:** For an explicitly mass-based item with 200 kcal and 10 g protein per 100 g, a 30 g portion should give 60 kcal and 3 g protein; an ounce uses the mass conversion. A drink with only a volume-based label must not silently expose a gram conversion or assume its density is water. Where structured per-serving values exist, compare to the package's stated serving. For micronutrients, test conversions between g, mg and µg as well as missing vs actual zero. Validate EU-profile and US-profile carbohydrate examples separately, and treat unknown label basis or missing polyols as incomplete rather than silently subtracting fibre twice or marking the estimate complete. For provider delays, measure the same successful request, slow-provider fallback, and both-provider outage; distinguish no match from an outage and verify cached results are marked appropriately.
+- Provider references: [Open Food Facts nutrition schema](https://openfoodfacts.github.io/documentation/docs/Product-Opener/schemas/schemas/product_nutrition/), [USDA FoodData Central portion documentation](https://fdc.nal.usda.gov/Foundation_Foods_Documentation/), and [EU label definitions](https://eur-lex.europa.eu/eli/reg/2011/1169/oj/eng). These are fixture requirements, not completed test results.
+
 ## Bug and risk tracker
 
 | ID | State | Issue / next verification |
