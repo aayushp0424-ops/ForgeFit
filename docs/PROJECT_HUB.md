@@ -1,0 +1,54 @@
+# ForgeFit development hub
+
+Updated: 2026-12-16. This is the roadmap, feature checklist, research index, bug tracker, and changelog for the existing app. The status labels describe what has actually been verified, not what is merely in a build.
+
+## Release baseline
+
+| Area | Status | Evidence / remaining gate |
+| --- | --- | --- |
+| Production | Unchanged as of baseline | GitHub main at `250079f`; no production merge or promotion in this cycle. |
+| Preview candidate | Build and local browser checks passed | `feature/mobile-design-healthkit` at `ea935f5`; two Vercel build checks passed. Direct Vercel app-host access and actual iPhone Safari are not verified. |
+| Mobile interface | Implemented; browser-tested | Midnight Indigo, seven routes, Quick Actions, back navigation and reduced motion. Sample-data screenshots of all screens were made at phone size. |
+| Premium-style nutrition | Implemented in preview; browser-tested where noted | Gram/percent/weekday and meal goals, diary and portion logging, net-carb estimates with missing-data labels, reports, CSV, recipes and routine templates. Review feature-specific evidence before labeling complete. |
+| Voice entry | Partial | Editable voice-assisted search, not automatic meal parsing. Typed fallback tested; real microphone is not verified. |
+| Apple Health | Native source implemented; device test blocked | Read-only, on-demand daily steps; mock tested. No signed build or physical HealthKit verification. No browser or background sync. |
+| Meal Scan and Fitbit food sync | Not implemented | Meal Scan requires a measured prototype; Fitbit requires appropriate provider access. Premium+ meal planning and grocery are separate scope. |
+
+## Roadmap
+
+| Priority | Work | Exit criteria |
+| --- | --- | --- |
+| P0 | Verify the release candidate in hosted preview | Identify the exact app URL for the intended SHA, open it on an iPhone; log a sample meal, check ring/macros, reload, edit/delete, check back and keyboard behavior. Compare on a small screen and with larger text. Keep production data untouched. |
+| P0 | Harden lookup and meal-coach paths | Bound API inputs and external request time, make supported fallback behavior explicit, review server-side feature controls, add reproducible tests. Do not enable metered providers until privacy, quotas and access are reviewed. |
+| P0 | Verify Apple Health steps | Use Xcode, a suitable Apple signing team and a real iPhone. Verify the exact trusted preview HTTPS root, then compare one day with Health, confirm manual/CSV entries survive, and verify no-data, disconnect and permission behavior. Use a separate test diary. |
+| P1 | Audit nutrition and performance | Fixture coverage for g/oz/mL, unknown serving units, nutrient conversions, net-carb coverage, provider timeout and fallback. Put source and units in user-visible review. Record timings before judging improvements. |
+| P1 | Complete true multi-day logging | Select several dates for one food/recipe and review once; independent entries, cancel does not write, repeat tap does not duplicate, reload persists. No goal or diary schema changes without migration evidence. |
+| P1 | Test what the design draws attention to | Compare old/new on first tap, calories-left reading, and protein-to-goal reading. Record correctness and time; do not treat long dwell as retention. |
+| P2 | Prototype camera Meal Scan | Catalog-backed candidates and editable quantities, mandatory save confirmation, camera-denial/manual fallback, no photo retention by default. Score a fixed set of diverse sample meals before calling it working. No new paid service without approval. |
+| Later | Evaluate Fitbit, email digests, and service-backed support | Separate parity from local workarounds; require provider access, privacy review and maintenance cost. |
+
+## Bug and risk tracker
+
+| ID | State | Issue / next verification |
+| --- | --- | --- |
+| FF-01 | Blocked on access | Candidate Vercel checks pass but they point to deployment management pages; verify actual app URL and iPhone access without relaxing project-wide protection. |
+| FF-02 | Blocked on device/signing | Real HealthKit permission, count accuracy and entry preservation remain unverified. |
+| FF-03 | Open | API input, fallback and deployment configuration need regression coverage and release review. |
+| FF-04 | Open | Provider serving and nutrient unit ambiguities need labeled fixtures and a measured response-time baseline. |
+| FF-05 | Open | Real microphone support and refusal behavior need device QA. |
+
+## Research and setup
+
+- [Mobile design evidence and accessibility rationale](MOBILE_DESIGN_RESEARCH.md)
+- [Feature-by-feature Premium comparison](PREMIUM_FEATURES.md) and [official tier comparison](https://support.myfitnesspal.com/hc/en-us/articles/34889191368077-The-difference-between-Free-Premium-and-Premium)
+- [Official multi-day workflow](https://support.myfitnesspal.com/hc/en-us/articles/33535658002061-Multi-Day-Logging-with-MyFitnessPal-Premium)
+- [Native Apple Health setup and device checklist](IOS_HEALTHKIT.md)
+
+## Changelog
+
+- **2026-12-16:** Established this hub and release gates; triaged preview access, Apple Health verification, API and nutrition QA. No app release.
+- **2026-12-15:** Preview candidate added research-backed mobile polish and native Apple Health step-read source; prior preview work covered theme, navigation, and local Premium-style features. Captured all seven routes and Quick Actions from the candidate build. No production change.
+
+## Working rules
+
+One owner per set of files. Use feature branches and preview deployments, then review QA evidence before production. A feature is complete only once implemented, tested and verified on its target; browser mocks are not iPhone evidence. Keep API keys, private health information, and undisclosed sensitive findings out of source and reports. Use only synthetic QA data. No added paid credits or features that incur service charges without approval. Keep progress reports tied to commits and dated tests, and show tool usage only when observable.
