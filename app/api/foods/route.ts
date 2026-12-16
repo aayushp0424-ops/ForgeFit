@@ -19,7 +19,7 @@ export async function GET(req:NextRequest) {
   if (cached && cached.until > Date.now()) return NextResponse.json(cached.data);
   const list: CatalogFood[] = [];
   const notices: string[] = [];
-  const fields = 'code,product_name,product_name_en,brands,nutriments,serving_quantity,serving_size';
+  const fields = 'code,product_name,product_name_en,brands,nutriments,serving_quantity,serving_quantity_unit,serving_size,nutrition_data_per';
   if (barcode) {
     try {
       const data = await jsonFrom(`https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=${fields}`);
@@ -28,7 +28,7 @@ export async function GET(req:NextRequest) {
         ? fromOpenFoodFacts(rawProduct as Record<string,unknown>)
         : null;
       if (food) list.push(food);
-      else notices.push('No complete nutrition label found for this barcode in Open Food Facts.');
+      else notices.push('Open Food Facts has no complete weight-based label for this barcode.');
     } catch {notices.push('Open Food Facts barcode lookup is temporarily unavailable.');}
   } else {
     try {
@@ -58,6 +58,7 @@ export async function GET(req:NextRequest) {
   // Sample catalog works offline when provider services are unavailable.
   const sample = barcode ? [] : STARTER_FOODS.filter(f=>f.name.toLowerCase().includes(q.toLowerCase()));
   const foods = [...unique, ...sample.filter(f=>!unique.some(x=>x.name.toLowerCase()===f.name.toLowerCase()))].slice(0,25);
+  if (!foods.length) notices.push('If the package has a volume-only or incomplete label, use Quick add macros with its stated serving.');
   const result = {foods, notices, found:foods.length>0};
   if (CACHE.size > 150) CACHE.clear();
   CACHE.set(key,{until:Date.now()+(barcode ? 60*60*1000 : 5*60*1000),data:result});

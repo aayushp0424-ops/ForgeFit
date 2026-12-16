@@ -31,10 +31,14 @@ export type CatalogFood = {
   servingGrams?: number; servingLabel?: string; cupGrams?: number; pieceGrams?: number; tbspGrams?: number; mlGrams?: number;
 };
 const clean = (value: unknown): number | null => {
-  if (value === '' || value == null) return null;
-  const v = typeof value === 'number' ? value : Number(value);
+  // Do not coerce null, blank strings, booleans or arrays into measured zero.
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))) return null;
+  const v = Number(value);
   return Number.isFinite(v) && v >= 0 && v <= 100000 ? v : null;
 };
+const unitText = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : '';
+const isVolumeUnit = (value: string) => /^(?:ml|cl|dl|l|fl\.?\s*oz\.?|millilit(?:er|re)s?|lit(?:er|re)s?)$/i.test(value);
+const hasVolumeLabel = (value: string) => /\d\s*(?:ml|cl|dl|l|fl\.?\s*oz\.?|millilit(?:er|re)s?|lit(?:er|re)s?)\b/i.test(value);
 const factor = (v: number, g: number) => Math.round(v * g / 100 * 10) / 10;
 const base: Array<[string, string, number, number, number, number, number, string, number?, number?, number?]> = [
   ['egg','Large egg',144,12.6,0.8,9.6,50,'1 large egg',undefined,50],
@@ -54,6 +58,11 @@ export const STARTER_FOODS: CatalogFood[] = base.map(([id,name,kcal,protein,carb
 
 // Open Food Facts data can be missing or incorrect. Missing macros aren't treated as zeros.
 export function fromOpenFoodFacts(product: Record<string, unknown>): CatalogFood | null {
+  const unit = unitText(product.serving_quantity_unit);
+  const label = typeof product.serving_size === 'string' ? product.serving_size.trim().slice(0,80) : '';
+  // The diary picker currently scales by grams only. Until it has a volume
+  // basis, keep these records out instead of silently assuming a density.
+  if (isVolumeUnit(unit) || hasVolumeLabel(label) || isVolumeUnit(unitText(product.nutrition_data_per).replace(/^100\s*/, ''))) return null;
   const nut = (product.nutriments ?? {}) as Record<string, unknown>;
   const kcal = clean(nut['energy-kcal_100g']) ?? (clean(nut['energy-kj_100g']) != null ? (clean(nut['energy-kj_100g']) as number) / 4.184 : null);
   const protein = clean(nut.proteins_100g), carbs = clean(nut.carbohydrates_100g), fat = clean(nut.fat_100g);
@@ -61,8 +70,9 @@ export function fromOpenFoodFacts(product: Record<string, unknown>): CatalogFood
   const barcode = String(product.code || '').trim();
   if (!name || kcal == null || protein == null || carbs == null || fat == null) return null;
   const serving = clean(product.serving_quantity);
-  const label = String(product.serving_size || '').trim().slice(0,80);
-  const servingGrams = serving && serving <= 2000 ? serving : undefined;
+  const printedGrams = label.match(/(?:^|[^\d.,])([0-9]+(?:[.,][0-9]+)?)\s*(?:g|grams?)\b/i);
+  const knownGramUnit = unit === 'g' || (!unit && !!printedGrams && clean(printedGrams[1].replace(',', '.')) === serving);
+  const servingGrams = knownGramUnit && serving && serving <= 2000 ? serving : undefined;
   // OFF reports nutrition values in grams per 100g, including mineral/vitamin values.
   // Convert minerals to milligrams and vitamin D to micrograms.
   const nutrients100: Nutrients = {};
@@ -77,8 +87,10 @@ export function fromOpenFoodFacts(product: Record<string, unknown>): CatalogFood
     servingLabel:servingGrams ? (label || `${servingGrams} g serving`) : undefined};
 }
 
-// USDA FoodData Central's foodNutrients entries are normally reported per 100 g.
+// Branded FoodData Central values can be per 100 g or per 100 mL.
 export function fromUSDA(food: Record<string, unknown>): CatalogFood | null {
+  const unit = unitText(food.servingSizeUnit);
+  if (isVolumeUnit(unit) || (unitText(food.dataType) === 'branded' && unit !== 'g')) return null;
   const nutrients = (Array.isArray(food.foodNutrients) ? food.foodNutrients : []) as Record<string, unknown>[];
   const nutrient = (ids: number[], numbers: string[]) => {
     const found = nutrients.find(n => ids.includes(Number(n.nutrientId ?? ((n.nutrient as Record<string,unknown>)?.id))) || numbers.includes(String(n.nutrientNumber ?? ((n.nutrient as Record<string,unknown>)?.number) ?? '')));
@@ -98,7 +110,6 @@ export function fromUSDA(food: Record<string, unknown>): CatalogFood | null {
   ];
   for (const [key,ids,numbers] of nutrientTypes) { const val=nutrient(ids,numbers); if(val!=null) nutrients100[key]=val; }
   const servingSize = clean(food.servingSize);
-  const unit = String(food.servingSizeUnit || '').toLowerCase();
   const servingGrams = unit === 'g' && servingSize && servingSize <= 2000 ? servingSize : undefined;
   const barcode = String(food.gtinUpc || '').trim();
   return {id:`usda:${String(food.fdcId)}`,name:name.slice(0,140),brand:String(food.brandOwner || food.brandName || '').slice(0,75),
