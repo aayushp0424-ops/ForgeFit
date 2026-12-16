@@ -1,5 +1,6 @@
 "use client";
 
+import { foodLogDates, MAX_FOOD_LOG_DATES } from "../lib/foodLogDates";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Activity, ArrowUpRight, CalendarDays, Check, Camera, Sparkles,
@@ -120,6 +121,8 @@ export default function ForgeFit() {
   const [foodQuantity,setFoodQuantity] = useState('1');
   const [foodUnit,setFoodUnit] = useState('serving');
   const [portionExtraDates,setPortionExtraDates] = useState<string[]>([]);
+  const portionSubmitted = useRef(false);
+  const selectedDiaryDates = foodLogDates(diaryDate, portionExtraDates);
   const [coachQuestion,setCoachQuestion] = useState('What should I make for dinner that fits my macros?');
   const [coachIngredients,setCoachIngredients] = useState('');
   const [coachMeal,setCoachMeal] = useState<Meal>('Dinner');
@@ -249,6 +252,7 @@ export default function ForgeFit() {
     setToast(`${food.name} added to ${meal.toLowerCase()}`);
   };
   const selectCatalogFood = (food:CatalogFood, destination:'diary'|'recipe'='diary') => {
+    portionSubmitted.current = false;
     setPortionDestination(destination);
     setSelectedFood(food);
     setPortionExtraDates([]);
@@ -257,16 +261,19 @@ export default function ForgeFit() {
   };
   const logSelectedFood = (e:FormEvent) => {
     e.preventDefault();
+    if (portionSubmitted.current) return;
     if(!selectedFood || !Number.isFinite(foodGrams) || foodGrams<=0 || foodGrams>10000) {setToast('Choose a portion between 0 and 10,000 g.');return;}
     const macros = amountsFor(selectedFood, foodGrams);
     const unitName=selectedUnits.find(u=>u.id===foodUnit)?.name || 'grams';
     const label=`${foodQuantity} ${unitName} (${n(foodGrams,1)} g)`;
     if (portionDestination === 'recipe') {
+      portionSubmitted.current = true;
       setRecipeDraft(d=>[...d,{id:selectedFood.id,name:selectedFood.name,detail:label,grams:foodGrams,...macros}]);
       setToast(`${selectedFood.name} added to recipe`);
     } else {
-      const dates=[...new Set([diaryDate,...portionExtraDates])];
-      if(!dates.every(validDay)){setToast('Choose valid diary dates before saving.');return;}
+      const dates = selectedDiaryDates;
+      if (!dates) {setToast('Choose up to seven different valid diary dates.');return;}
+      portionSubmitted.current = true;
       const loggedAt=Date.now();
       const portions=dates.map(date=>({id:selectedFood.id,name:selectedFood.name,detail:label,...macros,
         meal,date,servings:1,logId:uid(),loggedAt,portionLabel:label,source:selectedFood.source}));
@@ -786,8 +793,11 @@ export default function ForgeFit() {
     <BottomSheet open={selectedFood !== null} onClose={closePortionPicker} title={selectedFood?.name ?? "Food portion"}>
       {selectedFood && <><p className="tiny-muted">{selectedFood.brand ? selectedFood.brand+' · ':''}{selectedFood.source} · values per 100 grams</p><form className="custom-form" onSubmit={logSelectedFood}><div className="portion-controls"><label className="field"><span>Amount</span><input required type="number" min="0.01" max="10000" step="any" value={foodQuantity} onChange={e=>setFoodQuantity(e.target.value)}/></label><label className="field"><span>Serving size</span><select value={foodUnit} onChange={e=>setFoodUnit(e.target.value)}>{selectedUnits.map(unit=><option key={unit.id} value={unit.id}>{unit.name}</option>)}</select></label></div><div className="portion-macros"><span>Total weight <b>{n(foodGrams,1)} g</b></span><span>Calories <b>{n(previewMacros?.calories||0,1)} kcal</b></span><span>Protein <b>{n(previewMacros?.protein||0,1)} g</b></span><span>Carbs <b>{n(previewMacros?.carbs||0,1)} g</b></span><span>Fat <b>{n(previewMacros?.fat||0,1)} g</b></span></div><p className="tiny-muted">Serving sizes are based on the product label when available. The app won't guess the weight of a cup or piece for unknown foods.</p>{portionDestination==='diary'&&<>
         {portionExtraDates.map((date,i)=><div className="field-row" key={i}><label className="field"><span>Additional diary date {i+1}</span><input type="date" required value={date} onChange={e=>{const next=e.target.value;setPortionExtraDates(d=>d.map((old,j)=>i===j?next:old));}}/></label><button className="button button-outline" type="button" aria-label={`Remove additional date ${i+1}`} onClick={()=>setPortionExtraDates(d=>d.filter((_,j)=>i!==j))}>Remove</button></div>)}
-        {portionExtraDates.length<13&&<button type="button" className="button button-outline" onClick={()=>setPortionExtraDates(d=>[...d,''])}>Add another date</button>}
-      </>}<button type="submit" className="button button-primary full"><Plus size={18}/> {portionDestination==='recipe'?'Add measured ingredient to recipe':portionExtraDates.length?`Log to ${meal} on selected dates`:`Log to ${meal} · ${diaryDate}`}</button></form></>}
+        {portionExtraDates.length < MAX_FOOD_LOG_DATES - 1 && <button type="button" className="button button-outline" onClick={()=>setPortionExtraDates(d=>d.length < MAX_FOOD_LOG_DATES - 1 ? [...d,''] : d)}>Add another date</button>}
+        {portionExtraDates.length > 0 && <div className="notice" aria-live="polite">
+          {selectedDiaryDates ? <div><strong>Review {selectedDiaryDates.length} diary dates</strong><p>Each date gets the same portion in {meal}. Existing entries stay unchanged.</p><ul>{selectedDiaryDates.map(date => <li key={date}><time dateTime={date}>{date}</time></li>)}</ul></div> : <span>Choose a different valid date in each field. The current diary date ({diaryDate}) is already included.</span>}
+        </div>}
+      </>}<button type="submit" className="button button-primary full" disabled={portionDestination === "diary" && !selectedDiaryDates}><Plus size={18}/> {portionDestination==='recipe'?'Add measured ingredient to recipe':portionExtraDates.length?`Log to ${meal} on ${selectedDiaryDates?.length ?? portionExtraDates.length + 1} dates`:`Log to ${meal} · ${diaryDate}`}</button></form></>}
     </BottomSheet>
     {showCustom && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setShowCustom(false); }}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="custom-title"><div className="modal-head"><div><span className="panel-overline">PERSONALIZE YOUR DIARY</span><h2 id="custom-title">Create custom food</h2></div><button onClick={() => setShowCustom(false)} className="circle-button" aria-label="Close custom food"><X size={19}/></button></div><form onSubmit={addCustom} className="custom-form"><label className="field"><span>Food name</span><input autoFocus required maxLength={100} placeholder="e.g. Homemade protein smoothie" value={custom.name} onChange={e => setCustom(c => ({ ...c, name: e.target.value }))}/></label><div className="custom-grid">{(["calories", "protein", "carbs", "fat"] as const).map(key => <label className="field" key={key}><span>{key.charAt(0).toUpperCase() + key.slice(1)} ({key === "calories" ? "kcal" : "g"})</span><input required type="number" min="0" max="100000" step="0.1" value={custom[key]} placeholder="0" onChange={e => setCustom(c => ({ ...c, [key]: e.target.value }))}/></label>)}</div><div className="custom-grid">{(['fiber','sugar','sodium'] as const).map(key=><label className="field" key={key}><span>{key==='sodium'?'Sodium (mg)':`${key.charAt(0).toUpperCase()+key.slice(1)} (g)`} · optional</span><input type="number" min="0" max="100000" step="0.1" value={custom[key]} placeholder="Unknown" onChange={e=>setCustom(c=>({...c,[key]:e.target.value}))}/></label>)}</div><div className="notice modal-notice"><Info size={16}/> Values are for one serving. Unknown nutrients may be left blank. Added to {meal}.</div><button className="button button-primary full" type="submit"><Plus size={18}/> Add to diary</button></form></div></div>}
     {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}
