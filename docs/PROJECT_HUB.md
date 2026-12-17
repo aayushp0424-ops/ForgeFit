@@ -19,6 +19,7 @@ Updated: 2026-12-16. This is the roadmap, feature checklist, research index, bug
 | Priority | Work | Exit criteria |
 | --- | --- | --- |
 | P0 | Verify the release candidate in hosted preview | Identify the exact app URL for the intended SHA, open it on an iPhone; log a sample meal, check ring/macros, reload, edit/delete, check back and keyboard behavior. Compare on a small screen and with larger text. Keep production data untouched. |
+| P0 | Rehearse same-origin upgrade and rollback | Do not roll back directly to unpatched `250079f` once new preferences are in use. Verify the staged compatibility artifact and release instructions; include stale-tab and Safari checks. |
 | P0 | Harden lookup and meal-coach paths | Bound API inputs and external request time, make supported fallback behavior explicit, review server-side feature controls, add reproducible tests. Do not enable metered providers until privacy, quotas and access are reviewed. |
 | P0 | Verify Apple Health steps | Use Xcode, a suitable Apple signing team and a real iPhone. Verify the exact trusted preview HTTPS root, then compare one day with Health, confirm manual/CSV entries survive, and verify no-data, disconnect and permission behavior. Use a separate test diary. |
 | P1 | Audit nutrition and performance | Fixture coverage for g/oz/mL, unknown serving units, nutrient conversions, net-carb coverage, provider timeout and fallback. Put source and units in user-visible review. Record timings before judging improvements. |
@@ -47,6 +48,7 @@ Updated: 2026-12-16. This is the roadmap, feature checklist, research index, bug
 | FF-03 | Open | API input, fallback and deployment configuration need regression coverage and release review. |
 | FF-04 | Open | Provider serving and nutrient unit ambiguities need labeled fixtures and a measured response-time baseline. Track legacy liquid records that lack serving metadata and stale fallback after provider recovery. |
 | FF-05 | Open | Real microphone support and refusal behavior need device QA. |
+| FF-06 | Reproduced; compatible fallback tested locally | A direct rollback to the previous production app drops weekday/meal settings. On a disposable Chromium origin, the [compatibility fallback](https://github.com/aayushp0424-ops/ForgeFit/commit/07a69ab1b2b71429e7264e67578490189bbd227b) preserved diary entries, new preferences and the workout-credit toggle through upgrade and rollback. Explicit reset cleared the fixtures. Hosted fallback and stale-tab/Safari behavior remain unverified. |
 
 ## Research and setup
 
@@ -56,6 +58,8 @@ Updated: 2026-12-16. This is the roadmap, feature checklist, research index, bug
 - [Native Apple Health setup and device checklist](IOS_HEALTHKIT.md)
 
 ## Changelog
+
+- **2026-12-17:** Reproduced loss of new nutrition settings on a direct rollback with synthetic data. Prepared and browser-tested a compatibility fallback on its own preview branch. No production change.
 
 - **2026-12-16:** Established this hub and release gates; triaged preview access, Apple Health verification, API and nutrition QA. Pushed separate, locally verified Meal Coach, multi-day catalog logging, and nutrition unit guard branches. No app release.
 - **2026-12-15:** Preview candidate added research-backed mobile polish and native Apple Health step-read source; prior preview work covered theme, navigation, and local Premium-style features. Captured all seven routes and Quick Actions from the candidate build. No production change.
