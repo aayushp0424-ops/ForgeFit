@@ -23,7 +23,7 @@ type WaterLog = { id: string; date: string; amountOz: number; loggedAt: number }
 type ActivityPrefs = { waterOz: number; stepGoal: number; bodyWeightLb: number; creditStepCalories: boolean };
 type RecipeIngredient = FoodItem & { grams: number };
 type SavedRecipe = { id: string; name: string; yieldServings: number; ingredients: RecipeIngredient[]; createdAt: number };
-type Store = { foods: FoodLog[]; workouts: WorkoutLog[]; weights: WeightLog[]; water: WaterLog[]; steps: Record<string, number>; stepSources: Record<string, "manual" | "csv" | "healthkit">; goals: Goals; activityPrefs: ActivityPrefs; healthSync: { enabled: boolean; lastSync?: string }; favoriteIds: string[]; favoriteSnapshots: FoodLog[]; recipes: SavedRecipe[] };
+type Store = { foods: FoodLog[]; workouts: WorkoutLog[]; weights: WeightLog[]; water: WaterLog[]; steps: Record<string, number>; stepSources: Record<string, "manual" | "csv" | "healthkit">; goals: Goals; nutritionPrefs?: unknown; activityPrefs: ActivityPrefs; healthSync: { enabled: boolean; lastSync?: string }; favoriteIds: string[]; favoriteSnapshots: FoodLog[]; recipes: SavedRecipe[] };
 
 const DEFAULT_GOALS: Goals = { calories: 2300, protein: 160, carbs: 250, fat: 75 };
 const DEFAULT_ACTIVITY_PREFS: ActivityPrefs = { waterOz: 80, stepGoal: 8000, bodyWeightLb: 0, creditStepCalories: true };
@@ -78,6 +78,8 @@ function loadStore(): Store {
       favoriteSnapshots: Array.isArray(obj.favoriteSnapshots) ? obj.favoriteSnapshots.filter((f): f is FoodLog => !!f && typeof f.name==='string' && typeof f.id==='string') : [],
       recipes: Array.isArray(obj.recipes) ? obj.recipes.filter((r): r is SavedRecipe => Boolean(r && typeof r.name === "string" && Array.isArray(r.ingredients) && r.yieldServings > 0)) : [],
       goals: { ...DEFAULT_GOALS, ...obj.goals },
+      // Preserve settings owned by a newer build without interpreting them.
+      nutritionPrefs: obj.nutritionPrefs,
       activityPrefs: { ...DEFAULT_ACTIVITY_PREFS, ...obj.activityPrefs },
       healthSync: { enabled: obj.healthSync?.enabled === true, lastSync: typeof obj.healthSync?.lastSync === "string" ? obj.healthSync.lastSync : undefined },
     };
@@ -391,7 +393,7 @@ export default function ForgeFit() {
       bodyWeightLb: activityInput.bodyWeightLb === 0 ? 0 : Math.min(1500, Math.max(1, finite(Number(activityInput.bodyWeightLb)))),
       creditStepCalories: Boolean(activityInput.creditStepCalories),
     };
-    setData(d => ({ ...d, activityPrefs: clean }));
+    setData(d => ({ ...d, activityPrefs: { ...d.activityPrefs, ...clean } }));
     setActivityInput(clean);
     setToast("Activity settings saved");
   };
@@ -470,6 +472,11 @@ export default function ForgeFit() {
   const removeWorkout = (id: string) => setData(d => ({ ...d, workouts: d.workouts.filter(w => w.id !== id) }));
   const clearData = () => {
     if (!window.confirm("Delete all ForgeFit data (food, workouts, weight, water and steps) on this browser? This cannot be undone.")) return;
+    // An explicit reset, unlike ordinary persistence, discards newer features' data.
+    try {
+      window.localStorage.removeItem("forgefit:fasting:v1");
+      window.localStorage.removeItem("forgefit:routines:v1");
+    } catch { /* local storage unavailable */ }
     setData(INITIAL_STORE); setGoalsInput(DEFAULT_GOALS); setActivityInput(DEFAULT_ACTIVITY_PREFS); setStepsInput(""); setToast("Local data cleared");
   };
   const days = Array.from({ length: 7 }, (_, i) => {
